@@ -69,7 +69,7 @@ chmod +x coder-bridge_*_amd64.AppImage
 ./coder-bridge_*_amd64.AppImage
 ```
 
-Le RPM déclare ses dépendances par **sonames** (`libwebkit2gtk-4.1.so.0`, `libgtk-3.so.0`, `libayatana-appindicator3.so.1`), pas par noms de paquets Fedora : `zypper` pointe donc le paquet manquant, et l'installation est valable sur openSUSE comme sur Fedora. Les binaires sont construits sur Ubuntu 22.04, donc **glibc ≥ 2.35** ; AppImage nécessite `libfuse2` (sinon `--appimage-extract-and-run`). Chaque release contient un `SHA256SUMS`.
+Le RPM déclare ses dépendances par **sonames** (`libwebkit2gtk-4.1.so.0`, `libgtk-3.so.0`, `libayatana-appindicator3.so.1`), pas par noms de paquets Fedora : `zypper` pointe donc le paquet manquant, et l'installation est valable sur openSUSE comme sur Fedora. Les binaires sont construits sur Ubuntu 22.04, donc **glibc ≥ 2.35** (`ldd --version`) ; AppImage nécessite `libfuse2` (sinon `--appimage-extract-and-run`). Sur une distribution plus ancienne que cette limite, compilez depuis les sources. Chaque release contient un `SHA256SUMS`.
 
 ### Depuis les sources
 
