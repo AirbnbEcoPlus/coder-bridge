@@ -76,7 +76,7 @@ jobs:
 
             - `adb` (Debian/Ubuntu : `android-tools-adb`, Fedora/openSUSE : `android-tools`)
             - CLI `coder` connecté (`coder login`)
-            - WebKitGTK 4.1 et GTK 3 (fournis par le système)
+            - WebKitGTK 4.1 et GTK 3 (fournis par le système, déjà embarqués dans l'AppImage)
 
             ## Debian / Ubuntu
 
