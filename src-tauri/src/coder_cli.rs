@@ -82,6 +82,40 @@ async fn run_coder(args: &[&str]) -> Result<std::process::Output, BridgeError> {
     }
 }
 
+/// `coder` prints a help banner and a warning before the real error: keep the
+/// actionable line so the UI never shows a wall of CLI help.
+pub fn clean_stderr(raw: &str) -> String {
+    let lines: Vec<&str> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+
+    if let Some(line) = lines.iter().rev().find(|line| line.starts_with("error:")) {
+        return line.trim_start_matches("error:").trim().to_string();
+    }
+
+    lines
+        .last()
+        .map(|line| (*line).to_string())
+        .unwrap_or_default()
+}
+
+fn explain_failure(command: &str, stderr: &str) -> BridgeError {
+    let detail = clean_stderr(stderr);
+    if detail.to_lowercase().contains("not logged in") {
+        return BridgeError::CoderNotLoggedIn;
+    }
+    BridgeError::Command {
+        cmd: command.to_string(),
+        detail: if detail.is_empty() {
+            "aucune sortie".to_string()
+        } else {
+            detail
+        },
+    }
+}
+
 /// `coder list --output json`.
 ///
 /// Warnings printed on stderr (including the CLI/server `version mismatch` noise)
@@ -89,13 +123,11 @@ async fn run_coder(args: &[&str]) -> Result<std::process::Output, BridgeError> {
 pub async fn list_workspaces() -> Result<Vec<CoderWorkspace>, BridgeError> {
     let out = run_coder(&["list", "--output", "json"]).await?;
     let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     let trimmed = stdout.trim();
 
-    if trimmed.is_empty() {
-        return Err(BridgeError::Command {
-            cmd: "coder list".to_string(),
-            detail: String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        });
+    if !out.status.success() || trimmed.is_empty() {
+        return Err(explain_failure("coder list", &stderr));
     }
 
     let mut workspaces: Vec<CoderWorkspace> = serde_json::from_str(trimmed)?;
@@ -148,22 +180,14 @@ pub async fn preflight(workspace: &str) -> Result<RemoteProbe, BridgeError> {
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     if !output.status.success() {
-        let detail = stderr.trim();
-        let lowered = detail.to_lowercase();
-        if lowered.contains("not running") || lowered.contains("started") {
+        let lowered = stderr.to_lowercase();
+        if lowered.contains("not running") || lowered.contains("is stopped") {
             return Err(BridgeError::WorkspaceNotRunning {
                 workspace: workspace.to_string(),
                 status: "stopped".to_string(),
             });
         }
-        return Err(BridgeError::Command {
-            cmd: format!("coder ssh {workspace}"),
-            detail: if detail.is_empty() {
-                format!("code de sortie {:?}", output.status.code())
-            } else {
-                detail.to_string()
-            },
-        });
+        return Err(explain_failure(&format!("coder ssh {workspace}"), &stderr));
     }
 
     Ok(parse_preflight(&stdout))
@@ -294,5 +318,14 @@ mod tests {
         let probe = parse_preflight("ADB:missing\nPORT:0\n");
         assert_eq!(probe.adb, None);
         assert_eq!(probe.port, None);
+    }
+
+    #[test]
+    fn extracts_the_actionable_stderr_line() {
+        let raw = "Encountered an error running \"coder list\", see \"coder list --help\" for more information\nerror: You are not logged in. Try logging in using 'coder login <url>'.\n";
+        assert_eq!(
+            clean_stderr(raw),
+            "You are not logged in. Try logging in using 'coder login <url>'."
+        );
     }
 }

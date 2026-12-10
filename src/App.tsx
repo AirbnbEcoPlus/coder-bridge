@@ -38,6 +38,8 @@ export default function App() {
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const logRef = useRef<HTMLDivElement | null>(null);
   const hydrated = useRef(false);
@@ -51,8 +53,9 @@ export default function App() {
           ? current
           : (list[0]?.serial ?? ""),
       );
+      setDeviceError(null);
     } catch (err) {
-      setActionError(String(err));
+      setDeviceError(String(err));
     }
   }, []);
 
@@ -67,8 +70,9 @@ export default function App() {
         }
         return running[0] ? fullName(running[0]) : "";
       });
+      setWorkspaceError(null);
     } catch (err) {
-      setActionError(String(err));
+      setWorkspaceError(String(err));
     }
   }, []);
 
@@ -217,6 +221,7 @@ export default function App() {
             ↻
           </button>
         </div>
+        {deviceError && <p className="note">{deviceError}</p>}
         {selectedDevice && selectedDevice.state === "unauthorized" && (
           <p className="note">
             Téléphone non autorisé : accepte « Autoriser le débogage USB » sur son écran.
@@ -252,6 +257,7 @@ export default function App() {
             ↻
           </button>
         </div>
+        {workspaceError && <p className="note">{workspaceError}</p>}
       </section>
 
       <label className="switch">

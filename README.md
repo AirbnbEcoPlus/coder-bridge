@@ -4,6 +4,8 @@ Application desktop (Tauri v2 + Rust) qui expose un téléphone Android branché
 
 Le téléphone apparaît dans le workspace comme un appareil USB normal : `adb devices`, `scrcpy`, `logcat`, Gradle et Android Studio le voient directement.
 
+![Interface de Coder Bridge](docs/ui.png)
+
 ## Fonctionnement
 
 ```text

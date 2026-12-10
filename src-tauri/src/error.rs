@@ -12,6 +12,9 @@ pub enum BridgeError {
     #[error("le CLI `coder` est introuvable dans le PATH")]
     CoderMissing,
 
+    #[error("le CLI `coder` n'est pas connecté : lance `coder login <url>`")]
+    CoderNotLoggedIn,
+
     #[error("aucun appareil Android physique n'est branché en USB")]
     NoDevice,
 
@@ -67,6 +70,7 @@ impl BridgeError {
         match self {
             BridgeError::AdbMissing => "adb-missing",
             BridgeError::CoderMissing => "coder-missing",
+            BridgeError::CoderNotLoggedIn => "coder-not-logged-in",
             BridgeError::NoDevice => "no-device",
             BridgeError::Unauthorized { .. } => "unauthorized",
             BridgeError::DeviceNotReady { .. } => "device-not-ready",
@@ -94,6 +98,9 @@ impl BridgeError {
             ),
             BridgeError::CoderMissing => Some(
                 "Installe le CLI Coder (https://coder.com/docs/install) puis lance `coder login`.",
+            ),
+            BridgeError::CoderNotLoggedIn => Some(
+                "Dans un terminal : `coder login https://ton-instance-coder`, puis `coder whoami` pour vérifier.",
             ),
             BridgeError::NoDevice => Some(
                 "Branche le téléphone, active le débogage USB dans les options développeur, puis autorise l'ordinateur.",
