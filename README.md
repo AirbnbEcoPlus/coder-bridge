@@ -1,5 +1,7 @@
 # Coder Bridge
 
+![CI](https://github.com/AirbnbEcoPlus/coder-bridge/actions/workflows/ci.yml/badge.svg)
+
 Application desktop (Tauri v2 + Rust) qui expose un téléphone Android branché en **USB local** à un **workspace Coder distant**, sans `adb connect`, sans `adb tcpip` et sans câble partagé.
 
 Le téléphone apparaît dans le workspace comme un appareil USB normal : `adb devices`, `scrcpy`, `logcat`, Gradle et Android Studio le voient directement.
