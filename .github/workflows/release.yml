@@ -1,0 +1,129 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version à publier, sans le préfixe v (vide = version de src-tauri/tauri.conf.json)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Bundles Linux (deb, rpm, AppImage)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Résoudre le tag
+        id: tag
+        shell: bash
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            version="${{ inputs.version }}"
+            if [ -z "${version}" ]; then
+              version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+            fi
+            tag="v${version#v}"
+          fi
+          echo "name=${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Dépendances système
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev pkg-config patchelf file libfuse2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: Build et publication de la release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ steps.tag.outputs.name }}
+          releaseName: "coder-bridge ${{ steps.tag.outputs.name }}"
+          releaseDraft: false
+          prerelease: ${{ contains(steps.tag.outputs.name, '-') }}
+          args: --bundles deb,rpm,appimage
+          releaseBody: |
+            Pont ADB entre un téléphone Android branché en USB et un workspace Coder.
+
+            ## Dépendances
+
+            - `adb` (Debian/Ubuntu : `android-tools-adb`, Fedora/openSUSE : `android-tools`)
+            - CLI `coder` connecté (`coder login`)
+            - WebKitGTK 4.1 et GTK 3 (fournis par le système)
+
+            ## Debian / Ubuntu
+
+            ```bash
+            sudo apt install ./coder-bridge_*_amd64.deb
+            ```
+
+            ## Fedora
+
+            ```bash
+            sudo dnf install ./coder-bridge-*.x86_64.rpm
+            ```
+
+            ## openSUSE (Tumbleweed / Leap)
+
+            ```bash
+            sudo zypper install libwebkit2gtk-4_1-0 libgtk-3-0 libayatana-appindicator3-1 android-tools
+            sudo zypper install ./coder-bridge-*.x86_64.rpm
+            ```
+
+            Le RPM déclare ses dépendances par sonames (`libwebkit2gtk-4.1.so.0`,
+            `libgtk-3.so.0`, `libayatana-appindicator3.so.1`) : `zypper` indique
+            précisément le paquet manquant, et les noms restent valables sur
+            Tumbleweed comme sur Leap.
+
+            ## AppImage (toutes distributions)
+
+            ```bash
+            chmod +x coder-bridge_*_amd64.AppImage
+            ./coder-bridge_*_amd64.AppImage
+            ```
+
+            AppImage nécessite `libfuse2` ; sans FUSE, lancez-le avec
+            `--appimage-extract-and-run`. Ces binaires sont construits sur
+            Ubuntu 22.04 : glibc ≥ 2.35 requis.
+
+            Vérification : `sha256sum -c SHA256SUMS`.
+
+      - name: Sommes de contrôle SHA-256
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          cd src-tauri/target/release/bundle
+          find . -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -print0 \
+            | sort -z \
+            | xargs -0 sha256sum \
+            | sed 's|  \./|  |' > "${RUNNER_TEMP}/SHA256SUMS"
+          cat "${RUNNER_TEMP}/SHA256SUMS"
+          gh release upload "${{ steps.tag.outputs.name }}" "${RUNNER_TEMP}/SHA256SUMS" --clobber

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Coder Bridge",
+  "productName": "coder-bridge",
   "version": "0.1.0",
   "identifier": "com.airbnbEcoplus.coderbridge",
   "build": {
@@ -30,8 +30,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage"],
+    "targets": ["deb", "rpm", "appimage"],
     "category": "DeveloperTool",
+    "publisher": "AirbnbEcoPlus",
+    "copyright": "© 2026 AirbnbEcoPlus",
+    "licenseFile": "../LICENSE",
     "shortDescription": "Expose a USB Android device to a remote Coder workspace",
     "longDescription": "Coder Bridge forwards the local adb server into a Coder workspace over a reverse SSH tunnel, so the USB phone shows up as a normal device in the workspace.",
     "icon": [

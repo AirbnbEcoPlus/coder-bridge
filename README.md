@@ -49,12 +49,45 @@ Ajoute le `idVendor` de ton téléphone (`lsusb`) si besoin, puis débranche/reb
 
 ## Installation
 
+### Paquets préconstruits
+
+Chaque tag `v*` déclenche `.github/workflows/release.yml`, qui construit et publie une release GitHub avec trois formats :
+
+```bash
+# Debian / Ubuntu
+sudo apt install ./coder-bridge_*_amd64.deb
+
+# Fedora
+sudo dnf install ./coder-bridge-*.x86_64.rpm
+
+# openSUSE (Tumbleweed / Leap)
+sudo zypper install libwebkit2gtk-4_1-0 libgtk-3-0 libayatana-appindicator3-1 android-tools
+sudo zypper install ./coder-bridge-*.x86_64.rpm
+
+# AppImage (toutes distributions)
+chmod +x coder-bridge_*_amd64.AppImage
+./coder-bridge_*_amd64.AppImage
+```
+
+Le RPM déclare ses dépendances par **sonames** (`libwebkit2gtk-4.1.so.0`, `libgtk-3.so.0`, `libayatana-appindicator3.so.1`), pas par noms de paquets Fedora : `zypper` pointe donc le paquet manquant, et l'installation est valable sur openSUSE comme sur Fedora. Les binaires sont construits sur Ubuntu 22.04, donc **glibc ≥ 2.35** ; AppImage nécessite `libfuse2` (sinon `--appimage-extract-and-run`). Chaque release contient un `SHA256SUMS`.
+
+### Depuis les sources
+
 ```bash
 npm install
 npm run tauri build
 ```
 
-Les paquets sont générés dans `src-tauri/target/release/bundle/` (`deb`, `appimage`).
+Les paquets sont générés dans `src-tauri/target/release/bundle/` (`deb`, `rpm`, `appimage`).
+
+### Publier une release
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Le workflow Release construit les trois formats et publie la release (marquée *prerelease* si le tag contient un `-`). Lancement manuel possible depuis l'onglet Actions → Release → Run workflow, avec une version optionnelle (par défaut celle de `src-tauri/tauri.conf.json`).
 
 ### Développement
 
