@@ -164,6 +164,14 @@ impl BridgeManager {
         *self.tray.lock().unwrap_or_else(|err| err.into_inner()) = Some(handles);
     }
 
+    /// False when the environment has no tray host (no appindicator/DBus).
+    pub fn has_tray(&self) -> bool {
+        self.tray
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
     /// Append a diagnostic line. Bursts are batched before being emitted.
     pub fn log(&self, level: LogLevel, source: &str, line: impl Into<String>) {
         let line = line.into();
