@@ -1,0 +1,113 @@
+# Coder Bridge
+
+Application desktop (Tauri v2 + Rust) qui expose un téléphone Android branché en **USB local** à un **workspace Coder distant**, sans `adb connect`, sans `adb tcpip` et sans câble partagé.
+
+Le téléphone apparaît dans le workspace comme un appareil USB normal : `adb devices`, `scrcpy`, `logcat`, Gradle et Android Studio le voient directement.
+
+## Fonctionnement
+
+```text
+        machine locale                         workspace Coder
+┌──────────────────────────────┐      ┌──────────────────────────────┐
+│ téléphone USB                │      │  sshd                        │
+│    │ adb                     │      │   │ 127.0.0.1:5037 (ou repli)│
+│ serveur adb 127.0.0.1:5037   │◄─────┼───┘                          │
+└──────────────────────────────┘  -R  │  adb client → adb devices    │
+                                      └──────────────────────────────┘
+```
+
+1. Le serveur adb local détient le téléphone (USB).
+2. `coder ssh -R <port>:127.0.0.1:5037 <workspace>` ouvre un tunnel inverse.
+3. Dans le workspace, le client adb trouve un serveur adb sur ce port : il voit le téléphone.
+4. Un script de supervision côté workspace renvoie la liste des appareils toutes les 5 s ; l'application passe en **Connecté** quand le serial attendu y figure vraiment.
+
+Conséquences : aucun effet de bord sur le téléphone (pas de mode tcpip persistant), et un état « connecté » vérifié plutôt que supposé.
+
+## Prérequis
+
+- Linux (X11 ou Wayland), WebKitGTK 4.1
+- `adb` local (`android-tools-adb`)
+- CLI `coder` connecté (`coder login`)
+- `adb` **dans le workspace** (même version de protocole que le local)
+- Règles udev Android si `adb` renvoie `no permissions`
+
+### Règles udev (Linux)
+
+```bash
+sudo tee /etc/udev/rules.d/51-android.rules >/dev/null <<'EOF'
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", MODE="0666", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTR{idVendor}=="04e8", MODE="0666", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTR{idVendor}=="2717", MODE="0666", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTR{idVendor}=="22b8", MODE="0666", GROUP="plugdev"
+EOF
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+Ajoute le `idVendor` de ton téléphone (`lsusb`) si besoin, puis débranche/rebranche.
+
+## Installation
+
+```bash
+npm install
+npm run tauri build
+```
+
+Les paquets sont générés dans `src-tauri/target/release/bundle/` (`deb`, `appimage`).
+
+### Développement
+
+```bash
+npm install
+npm run tauri dev      # fenêtre + HMR
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+## Utilisation
+
+1. Branche le téléphone, active le débogage USB, accepte la popup d'autorisation.
+2. Choisis l'appareil et un workspace `running`.
+3. **Connecter le tunnel ADB** : l'état passe par *Détection USB → Préparation → Tunnel actif → Connecté*.
+4. Fermer la fenêtre réduit l'application dans la barre système : le tunnel reste actif. **Quitter** depuis le menu de la barre système ferme le tunnel et les processus.
+
+Dans le workspace : `adb devices` doit lister le serial. Si le port 5037 était occupé, l'application se replie sur un port libre et affiche la commande à utiliser (`adb -P <port> devices`).
+
+## Dépannage
+
+| Symptôme | Cause probable | Action |
+| --- | --- | --- |
+| `no permissions` | règles udev manquantes | section udev ci-dessus |
+| État `unauthorized` | popup USB non acceptée | déverrouille le téléphone, rebranche, accepte |
+| `adb introuvable` | paquet absent | `sudo apt install android-tools-adb` |
+| `adb absent du workspace` | outillage manquant côté workspace | `sudo apt install android-tools-adb` dans le workspace |
+| `versions adb incompatibles` | client plus récent que le serveur | aligne les versions local/distant |
+| `remote port forwarding failed` | redirection refusée ou port pris | vérifie `AllowTcpForwarding` côté sshd, relance |
+| `workspace n'est pas démarré` | build arrêté | démarre-le depuis le dashboard Coder |
+| `le téléphone n'apparaît pas après 45 s` | adb distant bloqué | `adb -P <port> devices` dans le workspace, regarde la console |
+
+Les avertissements `version mismatch` du CLI `coder` sont ignorés : seul le flux SSH compte.
+
+## Limites connues
+
+- Le tunnel expose **tout le serveur adb local** : si plusieurs téléphones sont branchés, ils apparaissent tous dans le workspace (le filtrage par serveur adb n'existe pas).
+- Les versions de protocole adb locale et distante doivent être identiques, sinon le client distant tue le serveur qu'il trouve sur le tunnel.
+- Le shell distant doit fournir `bash` et `adb`.
+- Linux uniquement pour l'instant (le joint de processus et les chemins de paquets sont spécifiques).
+
+## Structure
+
+```text
+src/                   frontend React (IPC `invoke` + événements)
+src-tauri/src/
+  adb_local.rs         `adb devices -l`, parsing, version de protocole
+  coder_cli.rs         `coder list`, préflight, spawn du tunnel -R
+  manager.rs           machine à états, pipeline, supervision, logs
+  monitor.rs           bouclage 2 s (USB perdu, auto-connexion)
+  tray.rs              barre système et menu
+  settings.rs          préférences persistées
+  commands.rs          commandes IPC
+```
+
+## Licence
+
+MIT — voir [LICENSE](LICENSE).

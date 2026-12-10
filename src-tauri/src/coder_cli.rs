@@ -1,0 +1,298 @@
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::process::{Child, Command};
+
+use crate::error::BridgeError;
+
+const LIST_TIMEOUT: Duration = Duration::from_secs(30);
+const SSH_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Subset of `coder list --output json` we actually need.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoderWorkspace {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub owner_name: String,
+    #[serde(default)]
+    pub latest_build: Option<LatestBuild>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LatestBuild {
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub transition: String,
+}
+
+impl CoderWorkspace {
+    /// `owner/name`, the identifier accepted by `coder ssh`.
+    pub fn full_name(&self) -> String {
+        if self.owner_name.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}/{}", self.owner_name, self.name)
+        }
+    }
+
+    pub fn status(&self) -> &str {
+        self.latest_build
+            .as_ref()
+            .map(|build| build.status.as_str())
+            .unwrap_or("unknown")
+    }
+
+    /// Enough to expose the phone: the agent is up and no transition is in flight.
+    pub fn is_running(&self) -> bool {
+        self.status() == "running" && self.transition().is_empty()
+    }
+
+    pub fn transition(&self) -> &str {
+        self.latest_build
+            .as_ref()
+            .map(|build| build.transition.as_str())
+            .unwrap_or("")
+    }
+}
+
+fn map_spawn(err: std::io::Error) -> BridgeError {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        BridgeError::CoderMissing
+    } else {
+        BridgeError::Io(err)
+    }
+}
+
+async fn run_coder(args: &[&str]) -> Result<std::process::Output, BridgeError> {
+    let mut cmd = Command::new("coder");
+    cmd.args(args).stdin(Stdio::null()).kill_on_drop(true);
+
+    match tokio::time::timeout(LIST_TIMEOUT, cmd.output()).await {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(err)) => Err(map_spawn(err)),
+        Err(_) => Err(BridgeError::Command {
+            cmd: format!("coder {}", args.join(" ")),
+            detail: format!("délai dépassé ({}s)", LIST_TIMEOUT.as_secs()),
+        }),
+    }
+}
+
+/// `coder list --output json`.
+///
+/// Warnings printed on stderr (including the CLI/server `version mismatch` noise)
+/// are ignored on purpose: stdout is the only contract we rely on.
+pub async fn list_workspaces() -> Result<Vec<CoderWorkspace>, BridgeError> {
+    let out = run_coder(&["list", "--output", "json"]).await?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let trimmed = stdout.trim();
+
+    if trimmed.is_empty() {
+        return Err(BridgeError::Command {
+            cmd: "coder list".to_string(),
+            detail: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        });
+    }
+
+    let mut workspaces: Vec<CoderWorkspace> = serde_json::from_str(trimmed)?;
+    workspaces.sort_by(|a, b| {
+        a.owner_name
+            .cmp(&b.owner_name)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(workspaces)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteProbe {
+    /// adb protocol version found in the workspace (`1.0.41`), `None` when adb is missing.
+    pub adb: Option<String>,
+    /// First free loopback port of the workspace.
+    pub port: Option<u16>,
+    /// Raw preflight output, kept for the diagnostic log.
+    pub raw: String,
+}
+
+/// One-shot SSH call: checks remote adb and finds a free loopback port.
+pub async fn preflight(workspace: &str) -> Result<RemoteProbe, BridgeError> {
+    let mut cmd = Command::new("coder");
+    cmd.args([
+        "ssh",
+        "--disable-autostart",
+        workspace,
+        "--",
+        "bash",
+        "-c",
+        PREFLIGHT_SCRIPT,
+    ])
+    .stdin(Stdio::null())
+    .kill_on_drop(true);
+
+    let output = match tokio::time::timeout(SSH_TIMEOUT, cmd.output()).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(err)) => return Err(map_spawn(err)),
+        Err(_) => {
+            return Err(BridgeError::Command {
+                cmd: "coder ssh (préflight)".to_string(),
+                detail: format!("délai dépassé ({}s)", SSH_TIMEOUT.as_secs()),
+            })
+        }
+    };
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    if !output.status.success() {
+        let detail = stderr.trim();
+        let lowered = detail.to_lowercase();
+        if lowered.contains("not running") || lowered.contains("started") {
+            return Err(BridgeError::WorkspaceNotRunning {
+                workspace: workspace.to_string(),
+                status: "stopped".to_string(),
+            });
+        }
+        return Err(BridgeError::Command {
+            cmd: format!("coder ssh {workspace}"),
+            detail: if detail.is_empty() {
+                format!("code de sortie {:?}", output.status.code())
+            } else {
+                detail.to_string()
+            },
+        });
+    }
+
+    Ok(parse_preflight(&stdout))
+}
+
+pub fn parse_preflight(stdout: &str) -> RemoteProbe {
+    let mut probe = RemoteProbe {
+        adb: None,
+        port: None,
+        raw: stdout.trim().to_string(),
+    };
+
+    for line in stdout.lines() {
+        let line = line.trim();
+        if let Some(version) = line.strip_prefix("ADB:") {
+            let version = version.trim();
+            if !version.is_empty() && version != "missing" {
+                probe.adb = crate::adb_local::parse_protocol_version(version);
+            }
+        } else if let Some(port) = line.strip_prefix("PORT:") {
+            probe.port = port.trim().parse::<u16>().ok().filter(|port| *port != 0);
+        }
+    }
+
+    probe
+}
+
+pub struct TunnelSpec {
+    pub workspace: String,
+    pub remote_port: u16,
+}
+
+/// Spawn `coder ssh` with a reverse forward of the local adb server, plus a
+/// supervision loop that reports the remote device list every few seconds.
+pub fn spawn_tunnel(spec: &TunnelSpec) -> Result<Child, BridgeError> {
+    let forward = format!("{}:127.0.0.1:5037", spec.remote_port);
+    let script = REMOTE_SCRIPT.replace("__PORT__", &spec.remote_port.to_string());
+
+    let mut cmd = Command::new("coder");
+    cmd.arg("ssh")
+        .arg("--disable-autostart")
+        .arg("-R")
+        .arg(&forward)
+        .arg(&spec.workspace)
+        .arg("--")
+        .arg("bash")
+        .arg("-c")
+        .arg(script)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    // Own process group: killing the group takes down helpers spawned by the CLI.
+    cmd.process_group(0);
+
+    cmd.spawn().map_err(map_spawn)
+}
+
+/// Prefix used by the remote script to send machine-readable events.
+pub const BRIDGE_PREFIX: &str = "@@bridge@@";
+
+const PREFLIGHT_SCRIPT: &str = r#"set -u
+if command -v adb >/dev/null 2>&1; then
+  printf 'ADB:%s\n' "$(adb version 2>/dev/null | head -n 1)"
+else
+  printf 'ADB:missing\n'
+fi
+port=0
+for cand in 5037 $(seq 15037 15100); do
+  if ! (exec 3<>/dev/tcp/127.0.0.1/$cand) 2>/dev/null; then
+    port=$cand
+    break
+  fi
+done
+printf 'PORT:%s\n' "$port"
+"#;
+
+const REMOTE_SCRIPT: &str = r#"set -u
+BRIDGE_ADB_PORT=__PORT__
+bridge_adb() { adb -H 127.0.0.1 -P "$BRIDGE_ADB_PORT" "$@"; }
+bridge_adb devices >/dev/null 2>&1 || true
+printf '@@bridge@@tunnel-up\n'
+while :; do
+  bridge_adb devices 2>&1 | tr '\n' ';' | sed 's/^/@@bridge@@devices:/'
+  printf '\n'
+  sleep 5
+done
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIST: &str = r#"[
+      {"id":"a1","name":"api","owner_name":"alice","latest_build":{"status":"running","transition":""}},
+      {"id":"b2","name":"web","owner_name":"alice","latest_build":{"status":"stopped","transition":""}},
+      {"id":"c3","name":"ml","owner_name":"bob","latest_build":{"status":"starting","transition":"start"}},
+      {"id":"d4","name":"legacy","owner_name":"bob"}
+    ]"#;
+
+    #[test]
+    fn deserializes_coder_list_and_filters_running() {
+        let workspaces: Vec<CoderWorkspace> = serde_json::from_str(LIST).unwrap();
+        assert_eq!(workspaces.len(), 4);
+        assert_eq!(workspaces[0].full_name(), "alice/api");
+        assert!(workspaces[0].is_running());
+        assert!(!workspaces[1].is_running());
+        assert!(
+            !workspaces[2].is_running(),
+            "transition in flight is not ready"
+        );
+        assert!(
+            !workspaces[3].is_running(),
+            "no latest_build is not running"
+        );
+    }
+
+    #[test]
+    fn parses_preflight_output() {
+        let probe = parse_preflight("ADB:Android Debug Bridge version 1.0.41\nPORT:15042\n");
+        assert_eq!(probe.adb.as_deref(), Some("1.0.41"));
+        assert_eq!(probe.port, Some(15042));
+    }
+
+    #[test]
+    fn port_zero_is_rejected() {
+        let probe = parse_preflight("ADB:missing\nPORT:0\n");
+        assert_eq!(probe.adb, None);
+        assert_eq!(probe.port, None);
+    }
+}
