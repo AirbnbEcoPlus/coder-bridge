@@ -52,7 +52,10 @@ fn map_spawn(err: std::io::Error, program: &str) -> BridgeError {
 
 async fn run_adb(args: &[&str]) -> Result<std::process::Output, BridgeError> {
     let mut cmd = Command::new("adb");
-    cmd.args(args).stdin(Stdio::null()).kill_on_drop(true);
+    cmd.args(args)
+        .env("PATH", crate::paths::search_path())
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
 
     match tokio::time::timeout(ADB_TIMEOUT, cmd.output()).await {
         Ok(Ok(output)) => Ok(output),

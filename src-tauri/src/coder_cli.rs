@@ -47,16 +47,12 @@ impl CoderWorkspace {
             .unwrap_or("unknown")
     }
 
-    /// Enough to expose the phone: the agent is up and no transition is in flight.
+    /// Enough to expose the phone: the build is up.
+    ///
+    /// `latest_build.transition` is the transition kind (`start`, `stop`), never
+    /// empty, so only `status` matters here.
     pub fn is_running(&self) -> bool {
-        self.status() == "running" && self.transition().is_empty()
-    }
-
-    pub fn transition(&self) -> &str {
-        self.latest_build
-            .as_ref()
-            .map(|build| build.transition.as_str())
-            .unwrap_or("")
+        self.status() == "running"
     }
 }
 
@@ -70,7 +66,10 @@ fn map_spawn(err: std::io::Error) -> BridgeError {
 
 async fn run_coder(args: &[&str]) -> Result<std::process::Output, BridgeError> {
     let mut cmd = Command::new("coder");
-    cmd.args(args).stdin(Stdio::null()).kill_on_drop(true);
+    cmd.args(args)
+        .env("PATH", crate::paths::search_path())
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
 
     match tokio::time::timeout(LIST_TIMEOUT, cmd.output()).await {
         Ok(Ok(output)) => Ok(output),
@@ -124,19 +123,28 @@ pub async fn list_workspaces() -> Result<Vec<CoderWorkspace>, BridgeError> {
     let out = run_coder(&["list", "--output", "json"]).await?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let trimmed = stdout.trim();
 
-    if !out.status.success() || trimmed.is_empty() {
-        return Err(explain_failure("coder list", &stderr));
+    // `coder` interleaves warnings (version mismatch, outdated client) with the
+    // payload and may exit non-zero for them, so the JSON array wins when present.
+    if let Some(array) = extract_json_array(&stdout) {
+        if let Ok(mut workspaces) = serde_json::from_str::<Vec<CoderWorkspace>>(array) {
+            workspaces.sort_by(|a, b| {
+                a.owner_name
+                    .cmp(&b.owner_name)
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            return Ok(workspaces);
+        }
     }
 
-    let mut workspaces: Vec<CoderWorkspace> = serde_json::from_str(trimmed)?;
-    workspaces.sort_by(|a, b| {
-        a.owner_name
-            .cmp(&b.owner_name)
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    Ok(workspaces)
+    Err(explain_failure("coder list", &stderr))
+}
+
+/// First `[` … last `]` of the output, so banners printed around the JSON are ignored.
+pub fn extract_json_array(raw: &str) -> Option<&str> {
+    let start = raw.find('[')?;
+    let end = raw.rfind(']')?;
+    (end > start).then(|| &raw[start..=end])
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -162,6 +170,7 @@ pub async fn preflight(workspace: &str) -> Result<RemoteProbe, BridgeError> {
         "-c",
         PREFLIGHT_SCRIPT,
     ])
+    .env("PATH", crate::paths::search_path())
     .stdin(Stdio::null())
     .kill_on_drop(true);
 
@@ -236,6 +245,7 @@ pub fn spawn_tunnel(spec: &TunnelSpec) -> Result<Child, BridgeError> {
         .arg("bash")
         .arg("-c")
         .arg(script)
+        .env("PATH", crate::paths::search_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -283,8 +293,8 @@ mod tests {
     use super::*;
 
     const LIST: &str = r#"[
-      {"id":"a1","name":"api","owner_name":"alice","latest_build":{"status":"running","transition":""}},
-      {"id":"b2","name":"web","owner_name":"alice","latest_build":{"status":"stopped","transition":""}},
+      {"id":"a1","name":"api","owner_name":"alice","latest_build":{"status":"running","transition":"start"}},
+      {"id":"b2","name":"web","owner_name":"alice","latest_build":{"status":"stopped","transition":"stop"}},
       {"id":"c3","name":"ml","owner_name":"bob","latest_build":{"status":"starting","transition":"start"}},
       {"id":"d4","name":"legacy","owner_name":"bob"}
     ]"#;
@@ -294,16 +304,33 @@ mod tests {
         let workspaces: Vec<CoderWorkspace> = serde_json::from_str(LIST).unwrap();
         assert_eq!(workspaces.len(), 4);
         assert_eq!(workspaces[0].full_name(), "alice/api");
-        assert!(workspaces[0].is_running());
-        assert!(!workspaces[1].is_running());
         assert!(
-            !workspaces[2].is_running(),
-            "transition in flight is not ready"
+            workspaces[0].is_running(),
+            "a running build has transition=start, not an empty transition"
         );
+        assert!(!workspaces[1].is_running());
+        assert!(!workspaces[2].is_running());
         assert!(
             !workspaces[3].is_running(),
             "no latest_build is not running"
         );
+    }
+
+    #[test]
+    fn tolerates_warnings_around_the_json() {
+        let raw = "version mismatch: client v2.40.1, server v2.39.5\n\
+                   download v2.39.5 with: 'curl -fsSL http://example/install.sh | sh'\n\
+                   [{\"id\":\"a1\",\"name\":\"api\",\"owner_name\":\"alice\",\"latest_build\":{\"status\":\"running\",\"transition\":\"start\"}}]\n";
+        let array = extract_json_array(raw).expect("json array");
+        let workspaces: Vec<CoderWorkspace> = serde_json::from_str(array).unwrap();
+        assert_eq!(workspaces.len(), 1);
+        assert!(workspaces[0].is_running());
+    }
+
+    #[test]
+    fn missing_json_is_detected() {
+        assert_eq!(extract_json_array("error: You are not logged in"), None);
+        assert_eq!(extract_json_array("[]"), Some("[]"));
     }
 
     #[test]

@@ -25,7 +25,8 @@ function fullName(workspace: CoderWorkspace): string {
 }
 
 function isRunning(workspace: CoderWorkspace): boolean {
-  return workspace.latest_build?.status === "running" && !workspace.latest_build?.transition;
+  // `latest_build.transition` is "start"/"stop", not a liveness flag.
+  return workspace.latest_build?.status === "running";
 }
 
 export default function App() {

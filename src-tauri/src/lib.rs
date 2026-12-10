@@ -4,6 +4,7 @@ mod commands;
 mod error;
 mod manager;
 mod monitor;
+mod paths;
 mod settings;
 mod tray;
 

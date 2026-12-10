@@ -1,7 +1,7 @@
 {
   "name": "coder-bridge",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Bridge a local USB Android device into a remote Coder workspace",
   "scripts": {
