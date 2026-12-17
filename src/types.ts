@@ -23,6 +23,8 @@ export interface BridgeStatus {
   lastSerial: string | null;
   lastWorkspace: string | null;
   error: ErrorPayload | null;
+  /** Milliseconds since the Unix epoch when the bridge reached `ready`. */
+  connectedSince: number | null;
 }
 
 export interface AndroidDevice {
@@ -44,6 +46,14 @@ export interface CoderWorkspace {
   name: string;
   owner_name: string;
   latest_build: LatestBuild | null;
+}
+
+export interface EnvironmentInfo {
+  adbVersion: string | null;
+  adbError: string | null;
+  coderVersion: string | null;
+  coderError: string | null;
+  coderLoggedIn: boolean | null;
 }
 
 export type LogLevel = "info" | "warn" | "error" | "success";

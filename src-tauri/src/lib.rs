@@ -1,6 +1,7 @@
 mod adb_local;
 mod coder_cli;
 mod commands;
+mod environment;
 mod error;
 mod manager;
 mod monitor;
@@ -49,6 +50,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_devices,
+            commands::get_environment,
             commands::get_workspaces,
             commands::get_bridge_status,
             commands::connect_bridge,

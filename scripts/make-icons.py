@@ -1,51 +1,68 @@
+"""Generate the Coder Bridge app icons in the industrial lab palette.
+
+Pure Python (struct + zlib only): no Pillow or other dependency.
+"""
+
 import math
 import struct
 import zlib
 
+PAPER = (242, 236, 221)   # #F2ECDD
+INK = (20, 20, 20)        # #141414
+ORANGE = (255, 90, 31)    # #FF5A1F
+BLUE = (30, 64, 255)      # #1E40FF
 
-def rounded_rect(x, y, radius=0.22, margin=0.04):
-    left, top = margin, margin
-    right, bottom = 1 - margin, 1 - margin
+
+def inside_rounded_rect(x, y, margin, radius):
+    if not (margin <= x <= 1 - margin and margin <= y <= 1 - margin):
+        return False
+    left, top, right, bottom = margin, margin, 1 - margin, 1 - margin
     cx = min(max(x, left + radius), right - radius)
     cy = min(max(y, top + radius), bottom - radius)
-    if left <= x <= right and top <= y <= bottom:
-        return (x - cx) ** 2 + (y - cy) ** 2 <= radius ** 2
-    return False
+    return (x - cx) ** 2 + (y - cy) ** 2 <= radius ** 2
 
 
-def bridge_pixel(x, y):
-    """Return (r, g, b, a) for one point of the icon, or None for background."""
-    accent = (34, 211, 238)
-    light = (125, 232, 245)
-    deep = (14, 116, 144)
+def icon_pixel(x, y):
+    """Return (r, g, b, a) for one point, or None when outside the icon."""
+    outer_margin = 0.03
+    outer_radius = 0.17
+    if not inside_rounded_rect(x, y, outer_margin, outer_radius):
+        return None
 
-    # deck
-    if 0.16 <= x <= 0.84 and 0.615 <= y <= 0.685:
-        return (*accent, 255)
+    # Ink frame.
+    border = 0.045
+    if not inside_rounded_rect(
+        x, y, outer_margin + border, max(0.02, outer_radius - border)
+    ):
+        return (*INK, 255)
 
-    # towers
-    for tower_x in (0.295, 0.705):
-        if abs(x - tower_x) <= 0.030 and 0.30 <= y <= 0.615:
-            return (*light, 255)
-        if abs(x - tower_x) <= 0.042 and 0.27 <= y <= 0.315:
-            return (*accent, 255)
+    # Bridge / tunnel arch (upper half ring), orange safety accent.
+    cx, cy = 0.5, 0.64
+    r = math.hypot(x - cx, y - cy)
+    if y <= cy and 0.205 <= r <= 0.295:
+        return (*ORANGE, 255)
 
-    # suspension arc (ellipse, upper half)
-    ex, ey = (x - 0.5) / 0.30, (y - 0.615) / 0.30
-    ring = math.hypot(ex, ey)
-    if y <= 0.615 and abs(ring - 1.0) <= 0.075:
-        return (*accent, 255)
+    # Bridge piers.
+    if 0.335 <= y <= 0.615 and (abs(x - 0.225) <= 0.032 or abs(x - 0.775) <= 0.032):
+        return (*INK, 255)
 
-    # hangers
-    for hanger_x in (0.385, 0.615):
-        if abs(x - hanger_x) <= 0.012 and 0.40 <= y <= 0.615:
-            return (*deep, 255)
+    # Deck.
+    if 0.145 <= x <= 0.855 and 0.605 <= y <= 0.665:
+        return (*INK, 255)
 
-    return None
+    # Blue "signal" lamp under the deck.
+    lamp = math.hypot(x - 0.5, y - 0.785)
+    if lamp <= 0.065:
+        if lamp <= 0.045:
+            return (*BLUE, 255)
+        return (*INK, 255)
+
+    return (*PAPER, 255)
 
 
 def render(size, ss=4):
     rows = []
+    samples = ss * ss
     for py in range(size):
         row = bytearray()
         for px in range(size):
@@ -54,22 +71,20 @@ def render(size, ss=4):
                 for sx in range(ss):
                     x = (px + (sx + 0.5) / ss) / size
                     y = (py + (sy + 0.5) / ss) / size
-                    if not rounded_rect(x, y):
-                        continue
-                    color = bridge_pixel(x, y)
+                    color = icon_pixel(x, y)
                     if color is None:
-                        shade = 0.10 + 0.10 * (1 - y)
-                        color = (int(16 * shade / 0.20), int(24 * shade / 0.20), int(38 * shade / 0.20), 255)
+                        continue
                     r += color[0]
                     g += color[1]
                     b += color[2]
-                    a += 255
-            samples = ss * ss
+                    a += color[3]
             if a == 0:
                 row += b"\x00\x00\x00\x00"
             else:
                 covered = a // 255
-                row += bytes((r // covered, g // covered, b // covered, a // samples))
+                row += bytes(
+                    (r // covered, g // covered, b // covered, a // samples)
+                )
         rows.append(bytes(row))
     return rows
 
@@ -79,7 +94,11 @@ def write_png(path, size, rows):
 
     def chunk(kind, data):
         body = kind + data
-        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+        return (
+            struct.pack(">I", len(data))
+            + body
+            + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+        )
 
     header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
     with open(path, "wb") as handle:

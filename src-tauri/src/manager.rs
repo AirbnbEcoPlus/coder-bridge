@@ -79,6 +79,8 @@ pub struct BridgeStatus {
     pub last_serial: Option<String>,
     pub last_workspace: Option<String>,
     pub error: Option<ErrorPayload>,
+    /// Milliseconds since the Unix epoch when the bridge became ready, `None` otherwise.
+    pub connected_since: Option<u64>,
 }
 
 impl BridgeStatus {
@@ -93,7 +95,26 @@ impl BridgeStatus {
             last_serial: settings.last_serial.clone(),
             last_workspace: settings.last_workspace.clone(),
             error: None,
+            connected_since: None,
         }
+    }
+}
+
+/// Keeps the session clock coherent across phase transitions: it starts the
+/// first time the bridge reaches `Ready` and is cleared when leaving an active
+/// session (idle, error, initial state).
+pub fn record_phase(status: &mut BridgeStatus, phase: Phase, now_ms: u64) {
+    status.phase = phase;
+    match phase {
+        Phase::Ready => {
+            if status.connected_since.is_none() {
+                status.connected_since = Some(now_ms);
+            }
+        }
+        Phase::Idle | Phase::Error => {
+            status.connected_since = None;
+        }
+        Phase::Detecting | Phase::Preparing | Phase::Tunneling | Phase::Disconnecting => {}
     }
 }
 
@@ -211,7 +232,8 @@ impl BridgeManager {
     pub async fn set_phase(&self, phase: Phase, message: impl Into<String>) {
         let message = message.into();
         self.mutate(|status| {
-            status.phase = phase;
+            let now = now_ms();
+            record_phase(status, phase, now);
             status.message = message.clone();
             if phase != Phase::Error {
                 status.error = None;
@@ -228,6 +250,7 @@ impl BridgeManager {
         }
         self.mutate(|status| {
             status.phase = Phase::Error;
+            status.connected_since = None;
             status.message = payload.message.clone();
             status.error = Some(payload.clone());
         })
@@ -238,6 +261,7 @@ impl BridgeManager {
         let message = message.into();
         self.mutate(|status| {
             status.phase = Phase::Error;
+            status.connected_since = None;
             status.message = message.clone();
             status.error = Some(ErrorPayload {
                 code: "tunnel-lost".to_string(),
@@ -277,6 +301,7 @@ impl BridgeManager {
 
         self.mutate(|status| {
             status.phase = Phase::Detecting;
+            status.connected_since = None;
             status.message = format!("Recherche de {serial} en USB…");
             status.error = None;
         })
@@ -499,6 +524,7 @@ impl BridgeManager {
             status.workspace = None;
             status.remote_port = None;
             status.error = None;
+            status.connected_since = None;
         })
         .await;
     }
@@ -859,7 +885,9 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::workspace_lists_device;
+    use super::{record_phase, workspace_lists_device};
+    use crate::manager::{BridgeStatus, Phase};
+    use crate::settings::Settings;
 
     #[test]
     fn matches_the_expected_serial_only() {
@@ -874,5 +902,39 @@ mod tests {
     fn ignores_offline_entries_and_adb_errors() {
         let list = "List of devices attached;R58M12345AB\toffline;error: device unauthorized;";
         assert!(!workspace_lists_device(list, "R58M12345AB"));
+    }
+
+    #[test]
+    fn connected_since_tracks_ready_and_teardown() {
+        let mut status = BridgeStatus::initial(&Settings::default());
+        assert_eq!(status.connected_since, None);
+
+        record_phase(&mut status, Phase::Detecting, 1_000);
+        assert_eq!(status.connected_since, None);
+
+        record_phase(&mut status, Phase::Ready, 2_500);
+        assert_eq!(status.connected_since, Some(2_500));
+
+        // A repeated Ready (supervisor + pipeline) must keep the original clock.
+        record_phase(&mut status, Phase::Ready, 9_999);
+        assert_eq!(status.connected_since, Some(2_500));
+
+        record_phase(&mut status, Phase::Disconnecting, 10_000);
+        assert_eq!(status.connected_since, Some(2_500));
+
+        record_phase(&mut status, Phase::Idle, 11_000);
+        assert_eq!(status.connected_since, None);
+
+        record_phase(&mut status, Phase::Ready, 12_000);
+        record_phase(&mut status, Phase::Error, 13_000);
+        assert_eq!(status.connected_since, None);
+    }
+
+    #[test]
+    fn status_serializes_connected_since_as_camel_case() {
+        let status = BridgeStatus::initial(&Settings::default());
+        let json = serde_json::to_value(&status).unwrap();
+        assert!(json.get("connectedSince").is_some());
+        assert!(json["connectedSince"].is_null());
     }
 }

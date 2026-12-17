@@ -4,6 +4,7 @@ use tauri::State;
 
 use crate::adb_local::{self, AndroidDevice};
 use crate::coder_cli::{self, CoderWorkspace};
+use crate::environment::{self, EnvironmentInfo};
 use crate::manager::{BridgeManager, BridgeStatus};
 
 fn describe(err: impl std::fmt::Display) -> String {
@@ -18,6 +19,11 @@ pub async fn get_devices() -> Result<Vec<AndroidDevice>, String> {
 #[tauri::command]
 pub async fn get_workspaces() -> Result<Vec<CoderWorkspace>, String> {
     coder_cli::list_workspaces().await.map_err(describe)
+}
+
+#[tauri::command]
+pub async fn get_environment() -> EnvironmentInfo {
+    environment::collect_environment().await
 }
 
 #[tauri::command]

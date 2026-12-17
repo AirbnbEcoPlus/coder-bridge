@@ -8,6 +8,8 @@ use crate::error::BridgeError;
 
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const SSH_TIMEOUT: Duration = Duration::from_secs(90);
+/// Short budget for environment probes (`coder version`, `coder whoami`).
+const ENV_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Subset of `coder list --output json` we actually need.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,20 +67,94 @@ fn map_spawn(err: std::io::Error) -> BridgeError {
 }
 
 async fn run_coder(args: &[&str]) -> Result<std::process::Output, BridgeError> {
+    run_coder_with_timeout(args, LIST_TIMEOUT).await
+}
+
+async fn run_coder_with_timeout(
+    args: &[&str],
+    timeout: Duration,
+) -> Result<std::process::Output, BridgeError> {
     let mut cmd = Command::new("coder");
     cmd.args(args)
         .env("PATH", crate::paths::search_path())
         .stdin(Stdio::null())
         .kill_on_drop(true);
 
-    match tokio::time::timeout(LIST_TIMEOUT, cmd.output()).await {
+    match tokio::time::timeout(timeout, cmd.output()).await {
         Ok(Ok(output)) => Ok(output),
         Ok(Err(err)) => Err(map_spawn(err)),
         Err(_) => Err(BridgeError::Command {
             cmd: format!("coder {}", args.join(" ")),
-            detail: format!("délai dépassé ({}s)", LIST_TIMEOUT.as_secs()),
+            detail: format!("délai dépassé ({}s)", timeout.as_secs()),
         }),
     }
+}
+
+/// Extracts the CLI version from `coder version` (first `vX.Y...` token).
+pub fn parse_coder_version(raw: &str) -> Option<String> {
+    for line in raw.lines() {
+        for token in line.split_whitespace() {
+            let token = token.trim_matches(|c| c == ',' || c == ';' || c == '(' || c == ')');
+            if let Some(rest) = token.strip_prefix('v') {
+                let mut parts = rest.split('.');
+                let major = parts.next().unwrap_or_default();
+                let minor = parts.next().unwrap_or_default();
+                if !major.is_empty()
+                    && major.chars().all(|c| c.is_ascii_digit())
+                    && !minor.is_empty()
+                    && minor.chars().next().is_some_and(|c| c.is_ascii_digit())
+                {
+                    return Some(token.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// True when a `coder` failure means the CLI has no active session.
+pub fn is_not_logged_in(raw: &str) -> bool {
+    let lowered = raw.to_lowercase();
+    lowered.contains("not logged in") || lowered.contains("login")
+}
+
+/// Version reported by `coder version`, with a short timeout.
+pub async fn version() -> Result<String, BridgeError> {
+    let out = run_coder_with_timeout(&["version"], ENV_TIMEOUT).await?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if let Some(parsed) = parse_coder_version(&stdout).or_else(|| parse_coder_version(&stderr)) {
+        return Ok(parsed);
+    }
+    let detail = clean_stderr(&stderr);
+    Err(BridgeError::Command {
+        cmd: "coder version".to_string(),
+        detail: if detail.is_empty() {
+            format!("sortie inattendue : {}", stdout.trim())
+        } else {
+            detail
+        },
+    })
+}
+
+/// Whether `coder whoami` succeeds (active session). Non-login failures map to `false`.
+pub async fn whoami_logged_in() -> Result<bool, BridgeError> {
+    let out = run_coder_with_timeout(&["whoami"], ENV_TIMEOUT).await?;
+    if out.status.success() {
+        return Ok(true);
+    }
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if is_not_logged_in(&combined) {
+        return Ok(false);
+    }
+    Err(BridgeError::Command {
+        cmd: "coder whoami".to_string(),
+        detail: clean_stderr(&String::from_utf8_lossy(&out.stderr)),
+    })
 }
 
 /// `coder` prints a help banner and a warning before the real error: keep the
@@ -345,6 +421,28 @@ mod tests {
         let probe = parse_preflight("ADB:missing\nPORT:0\n");
         assert_eq!(probe.adb, None);
         assert_eq!(probe.port, None);
+    }
+
+    #[test]
+    fn parses_coder_version_outputs() {
+        assert_eq!(
+            parse_coder_version("Coder v2.20.1 (build abc123)\n"),
+            Some("v2.20.1".to_string())
+        );
+        assert_eq!(
+            parse_coder_version("\nv2.40.1\n"),
+            Some("v2.40.1".to_string())
+        );
+        assert_eq!(parse_coder_version("version inconnue"), None);
+        assert_eq!(parse_coder_version(""), None);
+    }
+
+    #[test]
+    fn detects_logged_out_messages() {
+        assert!(is_not_logged_in(
+            "error: You are not logged in. Try logging in using 'coder login <url>'."
+        ));
+        assert!(!is_not_logged_in("network timeout"));
     }
 
     #[test]
