@@ -13,15 +13,15 @@
     "windows": [
       {
         "label": "main",
-        "title": "Coder Bridge",
-        "width": 420,
-        "height": 560,
-        "minWidth": 380,
-        "minHeight": 480,
+        "title": "Coder Bridge — Pont ADB USB",
+        "width": 448,
+        "height": 700,
+        "minWidth": 390,
+        "minHeight": 560,
         "resizable": true,
         "center": true,
-        "theme": "Dark",
-        "backgroundColor": "#0d1117"
+        "theme": "Light",
+        "backgroundColor": "#F2ECDD"
       }
     ],
     "security": {
