@@ -12,7 +12,7 @@ import type {
   Phase,
 } from "./types";
 
-const APP_VERSION = "v0.1.1";
+const APP_VERSION = "v0.2.0";
 
 const PHASE_LABEL: Record<Phase, string> = {
   idle: "Déconnecté",
@@ -364,9 +364,9 @@ export default function App() {
   const errorMessage = actionError ?? status?.error?.message ?? message;
   const errorHint = actionError !== null ? null : (status?.error?.hint ?? null);
   const readySerial = status?.serial ?? serial;
-  const scrcpyCommand = readySerial ? `scrcpy -s ${readySerial}` : "scrcpy";
+  const scrcpyCommand = `scrcpy -s ${readySerial || "<serial>"}`;
 
-  async function connect() {
+  const connect = useCallback(async () => {
     if (!serial || !workspace) {
       return;
     }
@@ -379,9 +379,9 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }
+  }, [serial, workspace]);
 
-  async function disconnect() {
+  const disconnect = useCallback(async () => {
     setBusy(true);
     setActionError(null);
     try {
@@ -391,7 +391,7 @@ export default function App() {
     } finally {
       setBusy(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -417,7 +417,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, [busy, status, active, phase, serial, workspace, connect, disconnect]);
 
   async function toggleAuto(next: boolean) {
     setStatus((previous) => (previous ? { ...previous, autoConnect: next } : previous));
@@ -494,7 +494,11 @@ export default function App() {
           )}
         </div>
         <h2 className="hero-title">{PHASE_TITLE[phase]}</h2>
-        <p className="hero-message">{message || "Initialisation…"}</p>
+        {showError ? (
+          <p className="hero-message">Opération interrompue — détail ci-dessous.</p>
+        ) : (
+          <p className="hero-message">{message || "Initialisation…"}</p>
+        )}
         {active && status?.workspace && (
           <p className="hero-meta mono">
             {status.workspace}
@@ -556,8 +560,8 @@ export default function App() {
               </button>
             </div>
             <p className="tool-note">
-              scrcpy se lance sur ce poste et utilise le serveur adb local (option <code>-P</code>{" "}
-              réservée à adb côté workspace).
+              scrcpy se lance sur ce poste (le téléphone est en USB local) avec{" "}
+              <code>{scrcpyCommand}</code>.
             </p>
           </div>
         )}
