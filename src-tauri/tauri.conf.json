@@ -20,8 +20,7 @@
         "minHeight": 560,
         "resizable": true,
         "center": true,
-        "theme": "Light",
-        "backgroundColor": "#F2ECDD"
+        "backgroundColor": "#F9FAEF"
       }
     ],
     "security": {

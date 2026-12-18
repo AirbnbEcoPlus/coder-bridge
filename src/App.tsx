@@ -81,6 +81,63 @@ const LEVEL_FILTERS: Array<{ value: LogLevel | "all"; label: string }> = [
   { value: "success", label: "Succès" },
 ];
 
+type IconName =
+  | "refresh"
+  | "content_copy"
+  | "check"
+  | "search"
+  | "error"
+  | "expand_more"
+  | "expand_less"
+  | "usb"
+  | "terminal"
+  | "info"
+  | "hourglass_empty";
+
+const ICON_PATHS: Record<IconName, string> = {
+  refresh:
+    "M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-8 8s3.58 8 8 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",
+  content_copy:
+    "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z",
+  check: "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z",
+  search:
+    "M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
+  error:
+    "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z",
+  expand_more: "M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z",
+  expand_less: "m12 8-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14z",
+  usb: "M15 7v4h1v2h-3V5h2l-3-4-3 4h2v8H8v-2.07c.7-.37 1.2-1.08 1.2-1.93 0-1.21-.99-2.2-2.2-2.2S4.8 7.79 4.8 9c0 .85.5 1.56 1.2 1.93V13c0 1.11.89 2 2 2h3v3.05c-.71.37-1.2 1.1-1.2 1.95 0 1.22.99 2.2 2.2 2.2s2.2-.98 2.2-2.2c0-.85-.49-1.58-1.2-1.95V15h3c1.11 0 2-.89 2-2v-2h1V7h-4z",
+  terminal:
+    "M20 4H4c-1.11 0-2 .9-2 2v12c0 1.1.89 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.89-2-2-2zm0 14H4V8h16v10zm-2-1h-6v-2h6v2zM7.5 17l-1.41-1.41L8.67 13l-2.59-2.59L7.5 9l4 4-4 4z",
+  info: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z",
+  hourglass_empty:
+    "M6 2v6h.01L6 8.01 10 12l-4 4 .01.01H6V22h12v-5.99h-.01L18 16l-4-4 4-3.99-.01-.01H18V2H6zm10 14.5V20H8v-3.5l4-4 4 4zm-4-5-4-4V4h8v3.5l-4 4z",
+};
+
+function Icon({
+  name,
+  size = 24,
+  className,
+}: {
+  name: IconName;
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      className={className ? `icon ${className}` : "icon"}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d={ICON_PATHS[name]} />
+    </svg>
+  );
+}
+
 function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString("fr-FR", { hour12: false });
 }
@@ -136,17 +193,30 @@ function Logo() {
       role="img"
       aria-label="Logo Coder Bridge"
     >
-      <rect x="2" y="2" width="44" height="44" rx="5" fill="#FF5A1F" stroke="#F2ECDD" strokeWidth="2.5" />
+      <rect className="logo-bg" x="2" y="2" width="44" height="44" rx="15" />
       <path
-        d="M10 35V25.5a14 14 0 0 1 28 0V35"
+        className="logo-glyph"
+        d="M11 34V24a13 13 0 0 1 26 0v10"
         fill="none"
-        stroke="#141414"
         strokeWidth="3.2"
+        strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <path d="M6 35h36" fill="none" stroke="#141414" strokeWidth="3.2" strokeLinecap="round" />
-      <path d="M15 35V21.5M33 35V21.5" fill="none" stroke="#141414" strokeWidth="2.4" />
-      <circle cx="24" cy="24.5" r="3.4" fill="#1E40FF" stroke="#141414" strokeWidth="1.6" />
+      <path
+        className="logo-glyph"
+        d="M8 34h32"
+        fill="none"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+      />
+      <path
+        className="logo-glyph"
+        d="M16 34V22.5M32 34V22.5"
+        fill="none"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <circle className="logo-dot" cx="24" cy="24.5" r="3.4" />
     </svg>
   );
 }
@@ -365,6 +435,28 @@ export default function App() {
   const errorHint = actionError !== null ? null : (status?.error?.hint ?? null);
   const readySerial = status?.serial ?? serial;
   const scrcpyCommand = `scrcpy -s ${readySerial || "<serial>"}`;
+  const adbIcon: IconName = environment
+    ? environment.adbVersion
+      ? "check"
+      : "error"
+    : "hourglass_empty";
+  const adbState = environment?.adbVersion ? "ok" : environment ? "absent" : "unknown";
+  const coderIcon: IconName = environment?.coderVersion
+    ? environment.coderLoggedIn === true
+      ? "check"
+      : environment.coderLoggedIn === false
+        ? "error"
+        : "hourglass_empty"
+    : environment
+      ? "error"
+      : "hourglass_empty";
+  const coderState = environment?.coderVersion
+    ? environment.coderLoggedIn === true
+      ? "ok"
+      : "warn"
+    : environment
+      ? "absent"
+      : "unknown";
 
   const connect = useCallback(async () => {
     if (!serial || !workspace) {
@@ -476,8 +568,8 @@ export default function App() {
         <div className="brand">
           <Logo />
           <div className="brand-text">
-            <h1>CODER BRIDGE</h1>
-            <span className="brand-version mono">{APP_VERSION}</span>
+            <h1>Coder Bridge</h1>
+            <span className="version-chip">{APP_VERSION}</span>
           </div>
         </div>
         <span className={`state-stamp stamp-${phase}`}>{PHASE_STAMP[phase]}</span>
@@ -486,9 +578,9 @@ export default function App() {
       <section className={`hero phase-${phase}`} aria-live="polite">
         <div className="hero-top">
           <span className={`led led-${phase}`} aria-hidden="true" />
-          <span className="hero-kicker mono">STATUT / {PHASE_LABEL[phase]}</span>
+          <span className="hero-kicker">STATUT / {PHASE_LABEL[phase]}</span>
           {connected && (
-            <span className="session-timer mono" aria-label="Durée de session">
+            <span className="session-timer" aria-label="Durée de session">
               {formatElapsed(elapsed)}
             </span>
           )}
@@ -500,7 +592,7 @@ export default function App() {
           <p className="hero-message">{message || "Initialisation…"}</p>
         )}
         {active && status?.workspace && (
-          <p className="hero-meta mono">
+          <p className="hero-meta">
             {status.workspace}
             {remotePort !== null ? ` · port distant ${remotePort}` : ""}
             {status.serial ? ` · ${status.serial}` : ""}
@@ -510,8 +602,8 @@ export default function App() {
         {connected && remotePort !== null && (
           <div className="ready-tools">
             <div className="port-readout">
-              <span className="readout-label mono">PORT DISTANT</span>
-              <strong className="readout-value mono">{remotePort}</strong>
+              <span className="readout-label">PORT DISTANT</span>
+              <strong className="readout-value">{remotePort}</strong>
             </div>
             {remotePort !== 5037 && (
               <p className="note warn">
@@ -527,12 +619,13 @@ export default function App() {
                   void copyFeedback("adb-cmd", `adb -P ${remotePort} devices`)
                 }
               >
+                <Icon name={copiedKey === "adb-cmd" ? "check" : "content_copy"} size={18} />
                 {copiedKey === "adb-cmd" ? (
-                  "Copié ✓"
+                  <span>Copié ✓</span>
                 ) : (
-                  <>
+                  <span>
                     Copier <code>adb -P {remotePort} devices</code>
-                  </>
+                  </span>
                 )}
               </button>
               {readySerial && (
@@ -541,7 +634,15 @@ export default function App() {
                   className="copy-btn"
                   onClick={() => void copyFeedback("ready-serial", readySerial)}
                 >
-                  {copiedKey === "ready-serial" ? "Copié ✓" : `Copier le serial ${readySerial}`}
+                  <Icon
+                    name={copiedKey === "ready-serial" ? "check" : "content_copy"}
+                    size={18}
+                  />
+                  <span>
+                    {copiedKey === "ready-serial"
+                      ? "Copié ✓"
+                      : `Copier le serial ${readySerial}`}
+                  </span>
                 </button>
               )}
               <button
@@ -549,14 +650,23 @@ export default function App() {
                 className="copy-btn"
                 onClick={() => void copyFeedback("ready-port", String(remotePort))}
               >
-                {copiedKey === "ready-port" ? "Copié ✓" : `Copier le port ${remotePort}`}
+                <Icon
+                  name={copiedKey === "ready-port" ? "check" : "content_copy"}
+                  size={18}
+                />
+                <span>
+                  {copiedKey === "ready-port" ? "Copié ✓" : `Copier le port ${remotePort}`}
+                </span>
               </button>
               <button
                 type="button"
                 className="copy-btn"
                 onClick={() => void copyFeedback("scrcpy", scrcpyCommand)}
               >
-                {copiedKey === "scrcpy" ? "Copié ✓" : `Copier « ${scrcpyCommand} »`}
+                <Icon name={copiedKey === "scrcpy" ? "check" : "content_copy"} size={18} />
+                <span>
+                  {copiedKey === "scrcpy" ? "Copié ✓" : `Copier « ${scrcpyCommand} »`}
+                </span>
               </button>
             </div>
             <p className="tool-note">
@@ -568,16 +678,19 @@ export default function App() {
 
         {showError && (
           <div className="error-panel" role="alert">
-            <div className="error-head">
-              <span className="error-tag mono">ERREUR</span>
-              <code className="error-code">{errorCode}</code>
+            <Icon name="error" size={24} />
+            <div className="error-content">
+              <div className="error-head">
+                <span className="error-tag">ERREUR</span>
+                <code className="error-code">{errorCode}</code>
+              </div>
+              <p className="error-message">{errorMessage}</p>
+              {errorHint && (
+                <p className="error-hint">
+                  <strong>Piste :</strong> {errorHint}
+                </p>
+              )}
             </div>
-            <p className="error-message">{errorMessage}</p>
-            {errorHint && (
-              <p className="error-hint">
-                <strong>Piste :</strong> {errorHint}
-              </p>
-            )}
           </div>
         )}
       </section>
@@ -586,12 +699,23 @@ export default function App() {
         {STEPS.map((step, index) => {
           const state = states[index];
           return (
-            <li key={step.num} className={`step step-${state}`} aria-current={state === "active" ? "step" : undefined}>
-              <span className="step-dot" aria-hidden="true" />
-              <span className="step-num mono">{step.num}</span>
+            <li
+              key={step.num}
+              className={`step step-${state}`}
+              aria-current={state === "active" ? "step" : undefined}
+            >
+              <span className={`step-dot step-dot-${state}`} aria-hidden="true">
+                {state === "done" && <Icon name="check" size={16} />}
+                {state === "error" && <Icon name="error" size={16} />}
+                {state === "active" && <span className="step-dot-core" />}
+              </span>
+              <span className="step-num">{step.num}</span>
               <span className="step-label">{step.label}</span>
               {index < STEPS.length - 1 && (
-                <span className={`step-connector connector-${state}`} aria-hidden="true" />
+                <span
+                  className={`step-connector connector-${state}`}
+                  aria-hidden="true"
+                />
               )}
             </li>
           );
@@ -600,7 +724,10 @@ export default function App() {
 
       <section className="panel" aria-labelledby="device-heading">
         <div className="panel-head">
-          <span className="section-num mono">01</span>
+          <span className="section-num">
+            <Icon name="usb" size={16} />
+            <span>01</span>
+          </span>
           <h2 id="device-heading" className="panel-title">
             TÉLÉPHONE USB
           </h2>
@@ -611,7 +738,8 @@ export default function App() {
             disabled={busy}
             title="Rafraîchir les appareils"
           >
-            ↻ Rafraîchir
+            <Icon name="refresh" size={18} />
+            <span>Rafraîchir</span>
           </button>
         </div>
 
@@ -625,6 +753,12 @@ export default function App() {
             {devices.map((device) => {
               const selected = device.serial === serial;
               const copyKey = `serial:${device.serial}`;
+              const indicator =
+                device.state === "device"
+                  ? "device"
+                  : device.state === "unauthorized"
+                    ? "unauthorized"
+                    : "offline";
               return (
                 <div
                   key={device.serial}
@@ -637,12 +771,22 @@ export default function App() {
                     disabled={active}
                     onClick={() => setSerial(device.serial)}
                   >
-                    <span className="device-model">{device.model ?? "Appareil Android"}</span>
-                    <span className="device-serial mono">{device.serial}</span>
-                    <span className="device-meta">
-                      <span className={`state-badge badge-${device.state}`}>{device.state}</span>
-                      <span className="device-port mono">
-                        {device.usb_port ? `USB ${device.usb_port}` : "port USB ?"}
+                    <span
+                      className={`device-indicator ind-${indicator}`}
+                      aria-hidden="true"
+                    />
+                    <span className="device-info">
+                      <span className="device-model">
+                        {device.model ?? "Appareil Android"}
+                      </span>
+                      <span className="device-serial">{device.serial}</span>
+                      <span className="device-meta">
+                        <span className={`state-badge badge-${device.state}`}>
+                          {device.state}
+                        </span>
+                        <span className="device-port">
+                          {device.usb_port ? `USB ${device.usb_port}` : "port USB ?"}
+                        </span>
                       </span>
                     </span>
                   </button>
@@ -652,7 +796,11 @@ export default function App() {
                     onClick={() => void copyFeedback(copyKey, device.serial)}
                     aria-label={`Copier le serial ${device.serial}`}
                   >
-                    {copiedKey === copyKey ? "Copié ✓" : "Copier"}
+                    <Icon
+                      name={copiedKey === copyKey ? "check" : "content_copy"}
+                      size={16}
+                    />
+                    <span>{copiedKey === copyKey ? "Copié ✓" : "Copier"}</span>
                   </button>
                 </div>
               );
@@ -664,21 +812,25 @@ export default function App() {
             Téléphone non autorisé : accepte « Autoriser le débogage USB » sur son écran.
           </p>
         )}
-        {selectedDevice && selectedDevice.state !== "device" && selectedDevice.state !== "unauthorized" && (
-          <p className="note warn">
-            Appareil en état <code>{selectedDevice.state}</code> : impossible de démarrer le pont.
-          </p>
-        )}
+        {selectedDevice &&
+          selectedDevice.state !== "device" &&
+          selectedDevice.state !== "unauthorized" && (
+            <p className="note warn">
+              Appareil en état <code>{selectedDevice.state}</code> : impossible de démarrer le pont.
+            </p>
+          )}
         {deviceError && <p className="note err">{deviceError}</p>}
       </section>
 
       <section className="panel" aria-labelledby="workspace-heading">
         <div className="panel-head">
-          <span className="section-num mono">02</span>
+          <span className="section-num">
+            <span>02</span>
+          </span>
           <h2 id="workspace-heading" className="panel-title">
             WORKSPACE CODER
           </h2>
-          <span className="running-count mono">{runningWorkspaces.length} running</span>
+          <span className="running-count">{runningWorkspaces.length} running</span>
           <button
             type="button"
             className="refresh-btn"
@@ -686,19 +838,23 @@ export default function App() {
             disabled={busy}
             title="Rafraîchir les workspaces"
           >
-            ↻ Rafraîchir
+            <Icon name="refresh" size={18} />
+            <span>Rafraîchir</span>
           </button>
         </div>
 
-        <input
-          type="search"
-          className="search-input"
-          value={workspaceQuery}
-          onChange={(event) => setWorkspaceQuery(event.target.value)}
-          placeholder="Filtrer owner/name…"
-          aria-label="Filtrer les workspaces"
-          disabled={active}
-        />
+        <div className="search-wrap">
+          <Icon name="search" size={20} />
+          <input
+            type="search"
+            className="search-input"
+            value={workspaceQuery}
+            onChange={(event) => setWorkspaceQuery(event.target.value)}
+            placeholder="Filtrer owner/name…"
+            aria-label="Filtrer les workspaces"
+            disabled={active}
+          />
+        </div>
 
         {runningWorkspaces.length === 0 ? (
           <div className="empty-state">
@@ -726,7 +882,7 @@ export default function App() {
                   onClick={() => setWorkspace(name)}
                 >
                   <span className="running-dot" aria-hidden="true" />
-                  <span className="workspace-name mono">{name}</span>
+                  <span className="workspace-name">{name}</span>
                   {isLast && <span className="last-badge">dernier utilisé</span>}
                 </button>
               );
@@ -743,7 +899,10 @@ export default function App() {
           disabled={!status}
           onChange={(event) => void toggleAuto(event.target.checked)}
         />
-        <span>Connexion automatique au branchement USB</span>
+        <span className="switch-track" aria-hidden="true">
+          <span className="switch-thumb" />
+        </span>
+        <span className="switch-label">Connexion automatique au branchement USB</span>
       </label>
 
       <button
@@ -758,6 +917,9 @@ export default function App() {
 
       <section className="panel env-panel" aria-labelledby="env-heading">
         <div className="panel-head">
+          <span className="panel-glyph" aria-hidden="true">
+            <Icon name="info" size={20} />
+          </span>
           <h2 id="env-heading" className="panel-title">
             ENVIRONNEMENT
           </h2>
@@ -767,24 +929,26 @@ export default function App() {
             onClick={() => void refreshEnvironment()}
             disabled={envLoading}
           >
-            {envLoading ? "Vérification…" : "Réessayer"}
+            <Icon name="refresh" size={18} />
+            <span>{envLoading ? "Vérification…" : "Réessayer"}</span>
           </button>
         </div>
 
         <div className="env-row">
-          <span
-            className={`env-dot ${environment?.adbVersion ? "ok" : environment ? "absent" : "unknown"}`}
-            aria-hidden="true"
-          />
-          <span className="env-name">ADB local</span>
-          <span className="env-detail mono">
-            {environment?.adbVersion
-              ? environment.adbVersion
-              : environment?.adbError
-                ? "introuvable"
-                : "…"}
+          <span className={`env-icon env-icon-${adbState}`} aria-hidden="true">
+            <Icon name={adbIcon} size={20} />
           </span>
-          <span className={`env-state ${environment?.adbVersion ? "ok" : environment ? "absent" : "unknown"}`}>
+          <span className="env-copy">
+            <span className="env-name">ADB local</span>
+            <span className="env-detail">
+              {environment?.adbVersion
+                ? environment.adbVersion
+                : environment?.adbError
+                  ? "introuvable"
+                  : "…"}
+            </span>
+          </span>
+          <span className={`env-state env-state-${adbState}`}>
             {environment?.adbVersion ? "OK" : environment ? "absent" : "…"}
           </span>
         </div>
@@ -795,37 +959,20 @@ export default function App() {
         )}
 
         <div className="env-row">
-          <span
-            className={`env-dot ${
-              environment?.coderVersion
-                ? environment.coderLoggedIn === true
-                  ? "ok"
-                  : "warn"
-                : environment
-                  ? "absent"
-                  : "unknown"
-            }`}
-            aria-hidden="true"
-          />
-          <span className="env-name">CLI coder</span>
-          <span className="env-detail mono">
-            {environment?.coderVersion
-              ? environment.coderVersion
-              : environment?.coderError
-                ? "introuvable"
-                : "…"}
+          <span className={`env-icon env-icon-${coderState}`} aria-hidden="true">
+            <Icon name={coderIcon} size={20} />
           </span>
-          <span
-            className={`env-state ${
-              environment?.coderVersion
-                ? environment.coderLoggedIn === true
-                  ? "ok"
-                  : "warn"
-                : environment
-                  ? "absent"
-                  : "unknown"
-            }`}
-          >
+          <span className="env-copy">
+            <span className="env-name">CLI coder</span>
+            <span className="env-detail">
+              {environment?.coderVersion
+                ? environment.coderVersion
+                : environment?.coderError
+                  ? "introuvable"
+                  : "…"}
+            </span>
+          </span>
+          <span className={`env-state env-state-${coderState}`}>
             {environment?.coderVersion
               ? environment.coderLoggedIn === true
                 ? "OK"
@@ -849,7 +996,11 @@ export default function App() {
             className="diag-btn"
             onClick={() => void copyFeedback("diagnostic", buildDiagnostic())}
           >
-            {copiedKey === "diagnostic" ? "Copié ✓" : "Copier le diagnostic"}
+            <Icon
+              name={copiedKey === "diagnostic" ? "check" : "content_copy"}
+              size={18}
+            />
+            <span>{copiedKey === "diagnostic" ? "Copié ✓" : "Copier le diagnostic"}</span>
           </button>
         </div>
       </section>
@@ -861,15 +1012,16 @@ export default function App() {
           onClick={() => setConsoleOpen((value) => !value)}
           aria-expanded={consoleOpen}
         >
-          <span className="console-title">CONSOLE</span>
-          <span className="muted mono">
+          <span className="console-heading">
+            <Icon name="terminal" size={22} />
+            <span className="console-title">CONSOLE</span>
+          </span>
+          <span className="muted">
             {filteredLogs.length === logs.length
               ? `${logs.length} lignes`
               : `${filteredLogs.length} / ${logs.length} lignes`}
           </span>
-          <span className="chevron" aria-hidden="true">
-            {consoleOpen ? "▾" : "▸"}
-          </span>
+          <Icon name={consoleOpen ? "expand_less" : "expand_more"} size={24} />
         </button>
 
         {consoleOpen ? (
@@ -884,41 +1036,53 @@ export default function App() {
                     aria-pressed={levelFilter === filter.value}
                     onClick={() => setLevelFilter(filter.value)}
                   >
-                    {filter.label}
+                    {levelFilter === filter.value && <Icon name="check" size={16} />}
+                    <span>{filter.label}</span>
                   </button>
                 ))}
               </div>
-              <input
-                type="search"
-                className="log-search"
-                value={logQuery}
-                onChange={(event) => setLogQuery(event.target.value)}
-                placeholder="Rechercher dans les logs…"
-                aria-label="Rechercher dans les logs"
-              />
+              <div className="search-wrap compact">
+                <Icon name="search" size={18} />
+                <input
+                  type="search"
+                  className="log-search"
+                  value={logQuery}
+                  onChange={(event) => setLogQuery(event.target.value)}
+                  placeholder="Rechercher dans les logs…"
+                  aria-label="Rechercher dans les logs"
+                />
+              </div>
               <div className="console-actions">
                 <button
                   type="button"
-                  className="mini-btn"
+                  className="text-btn"
                   onClick={copyLogs}
                   disabled={filteredLogs.length === 0}
                 >
-                  {copiedKey === "logs" ? "Copié ✓" : "Copier les logs"}
+                  <Icon
+                    name={copiedKey === "logs" ? "check" : "content_copy"}
+                    size={16}
+                  />
+                  <span>{copiedKey === "logs" ? "Copié ✓" : "Copier les logs"}</span>
                 </button>
                 <button
                   type="button"
-                  className="mini-btn"
+                  className="text-btn"
                   onClick={() => setLogs([])}
                   disabled={logs.length === 0}
                 >
-                  Effacer
+                  <span>Effacer</span>
                 </button>
-                <label className="autoscroll-toggle">
+                <label
+                  className={`chip-toggle autoscroll-toggle${autoScroll ? " active" : ""}`}
+                >
                   <input
                     type="checkbox"
+                    className="chip-input"
                     checked={autoScroll}
                     onChange={(event) => setAutoScroll(event.target.checked)}
                   />
+                  {autoScroll && <Icon name="check" size={16} />}
                   <span>Auto-scroll</span>
                 </label>
               </div>
@@ -926,7 +1090,7 @@ export default function App() {
 
             <div className="log-scroll" ref={logRef}>
               {filteredLogs.length === 0 ? (
-                <p className="muted log-empty">
+                <p className="log-empty">
                   {logs.length === 0
                     ? "Aucun log pour l'instant."
                     : "Aucune ligne ne correspond aux filtres."}
@@ -944,15 +1108,22 @@ export default function App() {
           </div>
         ) : (
           logs.length > 0 && (
-            <p className="console-peek mono">{logs[logs.length - 1].line}</p>
+            <p className="console-peek">{logs[logs.length - 1].line}</p>
           )
         )}
       </section>
 
       <footer className="foot">
         <span>Pont ADB USB → workspace Coder</span>
-        <span className="mono">Ctrl+Entrée · Ctrl+L</span>
+        <span>Ctrl+Entrée · Ctrl+L</span>
       </footer>
+
+      {copiedKey !== null && (
+        <div className="snackbar" role="status" aria-live="polite">
+          <Icon name="check" size={18} />
+          <span>Copié dans le presse-papiers</span>
+        </div>
+      )}
     </main>
   );
 }
