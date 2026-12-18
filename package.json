@@ -1,7 +1,7 @@
 {
   "name": "coder-bridge",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "Bridge a local USB Android device into a remote Coder workspace",
   "scripts": {
@@ -11,9 +11,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@fontsource-variable/fraunces": "^5.3.2",
-    "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@fontsource-variable/roboto-flex": "^5.3.2",
     "@tauri-apps/api": "^2.4.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

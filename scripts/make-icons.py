@@ -1,4 +1,4 @@
-"""Generate the Coder Bridge app icons in the industrial lab palette.
+"""Generate the Coder Bridge app icons in the Material 3 tonal palette.
 
 Pure Python (struct + zlib only): no Pillow or other dependency.
 """
@@ -7,10 +7,11 @@ import math
 import struct
 import zlib
 
-PAPER = (242, 236, 221)   # #F2ECDD
-INK = (20, 20, 20)        # #141414
-ORANGE = (255, 90, 31)    # #FF5A1F
-BLUE = (30, 64, 255)      # #1E40FF
+# Material 3 light scheme tokens (seed #4C662B, TonalSpot).
+PRIMARY = (76, 102, 43)            # #4c662b
+PRIMARY_CONTAINER = (205, 237, 163)  # #cdeda3
+ON_PRIMARY = (255, 255, 255)       # #ffffff
+ON_PRIMARY_CONTAINER = (53, 78, 21)  # #354e15
 
 
 def inside_rounded_rect(x, y, margin, radius):
@@ -24,40 +25,41 @@ def inside_rounded_rect(x, y, margin, radius):
 
 def icon_pixel(x, y):
     """Return (r, g, b, a) for one point, or None when outside the icon."""
-    outer_margin = 0.03
-    outer_radius = 0.17
+    outer_margin = 0.02
+    outer_radius = 0.30
     if not inside_rounded_rect(x, y, outer_margin, outer_radius):
         return None
 
-    # Ink frame.
-    border = 0.045
-    if not inside_rounded_rect(
-        x, y, outer_margin + border, max(0.02, outer_radius - border)
-    ):
-        return (*INK, 255)
+    # Inner tonal layer in primary-container (Material You squircle depth).
+    if inside_rounded_rect(x, y, 0.08, 0.24):
+        background = PRIMARY_CONTAINER
+        foreground = ON_PRIMARY_CONTAINER
+    else:
+        background = PRIMARY
+        foreground = ON_PRIMARY
 
-    # Bridge / tunnel arch (upper half ring), orange safety accent.
-    cx, cy = 0.5, 0.64
+    # Bridge / tunnel arch (upper half ring).
+    cx, cy = 0.5, 0.66
     r = math.hypot(x - cx, y - cy)
-    if y <= cy and 0.205 <= r <= 0.295:
-        return (*ORANGE, 255)
+    if y <= cy and 0.20 <= r <= 0.29:
+        return (*foreground, 255)
 
     # Bridge piers.
-    if 0.335 <= y <= 0.615 and (abs(x - 0.225) <= 0.032 or abs(x - 0.775) <= 0.032):
-        return (*INK, 255)
+    if 0.36 <= y <= 0.64 and (abs(x - 0.24) <= 0.032 or abs(x - 0.76) <= 0.032):
+        return (*foreground, 255)
 
     # Deck.
-    if 0.145 <= x <= 0.855 and 0.605 <= y <= 0.665:
-        return (*INK, 255)
+    if 0.16 <= x <= 0.84 and 0.63 <= y <= 0.69:
+        return (*foreground, 255)
 
-    # Blue "signal" lamp under the deck.
-    lamp = math.hypot(x - 0.5, y - 0.785)
-    if lamp <= 0.065:
-        if lamp <= 0.045:
-            return (*BLUE, 255)
-        return (*INK, 255)
+    # Signal dot under the deck.
+    lamp = math.hypot(x - 0.5, y - 0.795)
+    if lamp <= 0.06:
+        if lamp <= 0.04:
+            return (*PRIMARY, 255)
+        return (*ON_PRIMARY, 255)
 
-    return (*PAPER, 255)
+    return (*background, 255)
 
 
 def render(size, ss=4):
