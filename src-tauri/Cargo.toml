@@ -1,6 +1,6 @@
 [package]
 name = "coder-bridge"
-version = "0.3.0"
+version = "0.4.0"
 description = "Bridge a local USB or Waydroid Android device into a remote Coder workspace"
 authors = ["AirbnbEcoPlus"]
 edition = "2021"
