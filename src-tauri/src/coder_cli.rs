@@ -236,19 +236,13 @@ pub struct RemoteProbe {
 
 /// One-shot SSH call: checks remote adb and finds a free loopback port.
 pub async fn preflight(workspace: &str) -> Result<RemoteProbe, BridgeError> {
+    let script = shell_quote(PREFLIGHT_SCRIPT);
     let mut cmd = Command::new("coder");
-    cmd.args([
-        "ssh",
-        "--disable-autostart",
-        workspace,
-        "--",
-        "bash",
-        "-c",
-        PREFLIGHT_SCRIPT,
-    ])
-    .env("PATH", crate::paths::search_path())
-    .stdin(Stdio::null())
-    .kill_on_drop(true);
+    cmd.args(["ssh", "--disable-autostart", workspace, "--", "bash", "-c"])
+        .arg(&script)
+        .env("PATH", crate::paths::search_path())
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
 
     let output = match tokio::time::timeout(SSH_TIMEOUT, cmd.output()).await {
         Ok(Ok(output)) => output,
@@ -309,7 +303,7 @@ pub struct TunnelSpec {
 /// supervision loop that reports the remote device list every few seconds.
 pub fn spawn_tunnel(spec: &TunnelSpec) -> Result<Child, BridgeError> {
     let forward = format!("{}:127.0.0.1:5037", spec.remote_port);
-    let script = REMOTE_SCRIPT.replace("__PORT__", &spec.remote_port.to_string());
+    let script = shell_quote(&REMOTE_SCRIPT.replace("__PORT__", &spec.remote_port.to_string()));
 
     let mut cmd = Command::new("coder");
     cmd.arg("ssh")
@@ -320,7 +314,7 @@ pub fn spawn_tunnel(spec: &TunnelSpec) -> Result<Child, BridgeError> {
         .arg("--")
         .arg("bash")
         .arg("-c")
-        .arg(script)
+        .arg(&script)
         .env("PATH", crate::paths::search_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -339,6 +333,7 @@ pub fn spawn_tunnel(spec: &TunnelSpec) -> Result<Child, BridgeError> {
 /// `Connection refused` on the forwarded port.
 pub fn spawn_port_mirror(workspace: &str, port: u16) -> Result<Child, BridgeError> {
     let forward = format!("{port}:127.0.0.1:{port}");
+    let script = shell_quote(MIRROR_SCRIPT);
     let mut cmd = Command::new("coder");
     cmd.arg("ssh")
         .arg("--disable-autostart")
@@ -348,7 +343,7 @@ pub fn spawn_port_mirror(workspace: &str, port: u16) -> Result<Child, BridgeErro
         .arg("--")
         .arg("bash")
         .arg("-c")
-        .arg("while :; do sleep 3600; done")
+        .arg(&script)
         .env("PATH", crate::paths::search_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -363,6 +358,16 @@ pub fn spawn_port_mirror(workspace: &str, port: u16) -> Result<Child, BridgeErro
 
 /// Prefix used by the remote script to send machine-readable events.
 pub const BRIDGE_PREFIX: &str = "@@bridge@@";
+
+/// `coder ssh` joins the command arguments with spaces and hands the result to
+/// the remote shell, losing argument boundaries. Quote each script so it stays
+/// a single `bash -c` operand (otherwise `while …; do …; done` is split and the
+/// remote command dies immediately).
+pub fn shell_quote(arg: &str) -> String {
+    format!("'{}'", arg.replace('\'', "'\\''"))
+}
+
+const MIRROR_SCRIPT: &str = "while :; do sleep 3600; done";
 
 const PREFLIGHT_SCRIPT: &str = r#"set -u
 if command -v adb >/dev/null 2>&1; then
@@ -479,6 +484,17 @@ mod tests {
         assert_eq!(
             clean_stderr(raw),
             "You are not logged in. Try logging in using 'coder login <url>'."
+        );
+    }
+
+    #[test]
+    fn quotes_remote_scripts_so_coder_ssh_keeps_one_argument() {
+        assert_eq!(shell_quote(MIRROR_SCRIPT), "'while :; do sleep 3600; done'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        // `coder ssh` joins args with spaces: the quoted loop must stay one operand.
+        assert_eq!(
+            format!("bash -c {}", shell_quote(MIRROR_SCRIPT)),
+            "bash -c 'while :; do sleep 3600; done'"
         );
     }
 }
