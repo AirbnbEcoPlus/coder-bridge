@@ -87,9 +87,7 @@ pub fn parse_status_ip(raw: &str) -> Option<String> {
 
         if key.eq_ignore_ascii_case("Session") {
             running = value.eq_ignore_ascii_case("RUNNING");
-        } else if key.eq_ignore_ascii_case("IP address")
-            && value.parse::<Ipv4Addr>().is_ok()
-        {
+        } else if key.eq_ignore_ascii_case("IP address") && value.parse::<Ipv4Addr>().is_ok() {
             ip = Some(value.to_string());
         }
     }

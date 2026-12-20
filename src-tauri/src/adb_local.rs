@@ -225,7 +225,10 @@ pub async fn list_available_devices() -> Result<Vec<AndroidDevice>, BridgeError>
 
         if needs_connect && matches!(connect_network(&waydroid.serial).await, Ok(true)) {
             devices = parse_devices_with_waydroid(&devices_stdout().await?, target);
-            if !devices.iter().any(|device| device.serial == waydroid.serial) {
+            if !devices
+                .iter()
+                .any(|device| device.serial == waydroid.serial)
+            {
                 devices.push(waydroid_device(&waydroid.serial));
             }
         }
@@ -306,10 +309,7 @@ pub fn parse_devices(stdout: &str) -> Vec<AndroidDevice> {
     parse_devices_with_waydroid(stdout, None)
 }
 
-fn parse_devices_with_waydroid(
-    stdout: &str,
-    waydroid_serial: Option<&str>,
-) -> Vec<AndroidDevice> {
+fn parse_devices_with_waydroid(stdout: &str, waydroid_serial: Option<&str>) -> Vec<AndroidDevice> {
     let mut devices = Vec::new();
 
     for raw_line in stdout.lines() {
