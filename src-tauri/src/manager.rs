@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -22,6 +23,10 @@ pub const EVENT_LOG: &str = "tunnel-log";
 pub const READY_TIMEOUT: Duration = Duration::from_secs(45);
 /// Minimum delay between two automatic attempts for the same pair.
 const AUTO_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
+/// How often local `adb forward --list` is scanned for ports to mirror.
+const MIRROR_POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Delay before retrying a failed port mirror.
+const MIRROR_RETRY_COOLDOWN: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -282,7 +287,7 @@ impl BridgeManager {
         Ok(())
     }
 
-    /// Full pipeline: USB device → workspace preflight → reverse SSH tunnel → readiness.
+    /// Full pipeline: local device → workspace preflight → reverse SSH tunnel → readiness.
     pub async fn connect(
         self: &Arc<Self>,
         serial: String,
@@ -302,7 +307,7 @@ impl BridgeManager {
         self.mutate(|status| {
             status.phase = Phase::Detecting;
             status.connected_since = None;
-            status.message = format!("Recherche de {serial} en USB…");
+            status.message = format!("Recherche de {serial}…");
             status.error = None;
         })
         .await;
@@ -321,7 +326,7 @@ impl BridgeManager {
     ) -> Result<(), BridgeError> {
         adb_local::ensure_server().await?;
 
-        let device = adb_local::find_usb_device(serial).await?;
+        let device = adb_local::find_device(serial).await?;
         match device.state.as_str() {
             "device" => {}
             "unauthorized" => {
@@ -339,11 +344,7 @@ impl BridgeManager {
         self.log(
             LogLevel::Info,
             "adb",
-            format!(
-                "{} prêt (port USB {})",
-                device.label(),
-                device.usb_port.as_deref().unwrap_or("inconnu")
-            ),
+            format!("{} prêt ({})", device.label(), device.transport_label()),
         );
 
         self.mutate(|status| {
@@ -390,7 +391,7 @@ impl BridgeManager {
                 LogLevel::Warn,
                 "bridge",
                 format!(
-                    "port 5037 occupé dans le workspace : repli sur {remote_port} — les outils distants devront utiliser `adb -P {remote_port}`"
+                    "port 5037 occupé dans le workspace : repli sur {remote_port} — les outils distants devront utiliser `adb -P {remote_port}` ou `ANDROID_ADB_SERVER_PORT={remote_port}`"
                 ),
             );
         }
@@ -415,6 +416,7 @@ impl BridgeManager {
             cancel_rx,
             state_tx,
             serial.to_string(),
+            workspace.to_string(),
         ));
 
         *self.session.lock().await = Some(Session {
@@ -435,7 +437,7 @@ impl BridgeManager {
         match tokio::time::timeout(READY_TIMEOUT, wait_state(state_rx)).await {
             Ok(Ok(SessionState::Ready)) => {
                 self.persist_selection(serial, workspace).await;
-                self.set_phase(Phase::Ready, "Téléphone visible dans le workspace")
+                self.set_phase(Phase::Ready, "Appareil visible dans le workspace")
                     .await;
                 Ok(())
             }
@@ -538,7 +540,7 @@ impl BridgeManager {
             let Some(serial) = status.serial.clone() else {
                 return;
             };
-            match adb_local::find_usb_device(&serial).await {
+            match adb_local::find_device(&serial).await {
                 Ok(device) if device.is_ready() => {}
                 Ok(device) => self.log(
                     LogLevel::Warn,
@@ -549,11 +551,11 @@ impl BridgeManager {
                     self.log(
                         LogLevel::Warn,
                         "adb",
-                        format!("{serial} débranché : fermeture du pont"),
+                        format!("{serial} n'est plus détecté : fermeture du pont"),
                     );
                     self.teardown().await;
                     self.mutate(|status| {
-                        status.message = format!("{serial} débranché — pont fermé");
+                        status.message = format!("{serial} n'est plus détecté — pont fermé");
                     })
                     .await;
                 }
@@ -575,7 +577,7 @@ impl BridgeManager {
             return;
         }
 
-        match adb_local::find_usb_device(&serial).await {
+        match adb_local::find_device(&serial).await {
             Ok(device) if device.is_ready() => {
                 self.mark_auto_attempt(&serial, &workspace);
                 self.log(
@@ -658,12 +660,18 @@ async fn wait_state(mut rx: watch::Receiver<SessionState>) -> Result<SessionStat
     }
 }
 
+struct PortMirror {
+    child: Child,
+    pid: u32,
+}
+
 async fn supervise(
     mgr: Arc<BridgeManager>,
     mut child: Child,
     mut cancel: oneshot::Receiver<()>,
     state_tx: watch::Sender<SessionState>,
     serial: String,
+    workspace: String,
 ) {
     let pid = child.id().unwrap_or_default();
 
@@ -681,12 +689,17 @@ async fn supervise(
     let mut lines_open = true;
     let mut ticker = tokio::time::interval(Duration::from_millis(250));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut mirror_ticker = tokio::time::interval(MIRROR_POLL_INTERVAL);
+    mirror_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut mirrors: HashMap<u16, PortMirror> = HashMap::new();
+    let mut mirror_retry_at: HashMap<u16, Instant> = HashMap::new();
 
     loop {
         tokio::select! {
             biased;
 
             _ = &mut cancel => {
+                stop_all_mirrors(&mut mirrors).await;
                 terminate(&mut child, pid).await;
                 break;
             }
@@ -694,6 +707,7 @@ async fn supervise(
             _ = ticker.tick() => {
                 match child.try_wait() {
                     Ok(Some(status)) => {
+                        stop_all_mirrors(&mut mirrors).await;
                         let code = status
                             .code()
                             .map(|value| value.to_string())
@@ -711,10 +725,22 @@ async fn supervise(
                     }
                     Ok(None) => {}
                     Err(err) => {
+                        stop_all_mirrors(&mut mirrors).await;
                         mgr.log(LogLevel::Error, "ssh", format!("attente du processus : {err}"));
                         break;
                     }
                 }
+            }
+
+            _ = mirror_ticker.tick() => {
+                sync_mirrors(
+                    &mgr,
+                    &workspace,
+                    &serial,
+                    &mut mirrors,
+                    &mut mirror_retry_at,
+                )
+                .await;
             }
 
             line = line_rx.recv(), if lines_open => {
@@ -745,6 +771,145 @@ async fn supervise(
     }
 }
 
+async fn sync_mirrors(
+    mgr: &Arc<BridgeManager>,
+    workspace: &str,
+    serial: &str,
+    mirrors: &mut HashMap<u16, PortMirror>,
+    retry_at: &mut HashMap<u16, Instant>,
+) {
+    let Ok(ports) = adb_local::forwarded_ports(serial).await else {
+        return;
+    };
+
+    let removed: Vec<u16> = mirrors
+        .keys()
+        .copied()
+        .filter(|port| !ports.contains(port))
+        .collect();
+    for port in removed {
+        if let Some(mut mirror) = mirrors.remove(&port) {
+            stop_mirror(&mut mirror).await;
+            mgr.log(
+                LogLevel::Info,
+                "miroir",
+                format!("redirection adb tcp:{port} retirée"),
+            );
+        }
+    }
+    retry_at.retain(|port, _| ports.contains(port));
+
+    let dead: Vec<u16> = mirrors
+        .iter_mut()
+        .filter_map(|(port, mirror)| match mirror.child.try_wait() {
+            Ok(Some(_)) => Some(*port),
+            _ => None,
+        })
+        .collect();
+    for port in dead {
+        mirrors.remove(&port);
+        retry_at.insert(port, Instant::now());
+        mgr.log(
+            LogLevel::Warn,
+            "miroir",
+            format!(
+                "miroir tcp:{port} arrêté, nouvelle tentative dans {}s",
+                MIRROR_RETRY_COOLDOWN.as_secs()
+            ),
+        );
+    }
+
+    for port in ports {
+        if mirrors.contains_key(&port) {
+            continue;
+        }
+        if retry_at
+            .get(&port)
+            .is_some_and(|at| at.elapsed() < MIRROR_RETRY_COOLDOWN)
+        {
+            continue;
+        }
+        match coder_cli::spawn_port_mirror(workspace, port) {
+            Ok(mut mirror) => {
+                let pid = mirror.id().unwrap_or_default();
+                if let Some(stdout) = mirror.stdout.take() {
+                    tokio::spawn(forward_mirror_logs(stdout, mgr.clone()));
+                }
+                if let Some(stderr) = mirror.stderr.take() {
+                    tokio::spawn(forward_mirror_logs(stderr, mgr.clone()));
+                }
+                mirrors.insert(port, PortMirror { child: mirror, pid });
+                retry_at.remove(&port);
+                mgr.log(
+                    LogLevel::Info,
+                    "miroir",
+                    format!("redirection adb tcp:{port} → accessible dans le workspace"),
+                );
+            }
+            Err(err) => {
+                retry_at.insert(port, Instant::now());
+                mgr.log(
+                    LogLevel::Warn,
+                    "miroir",
+                    format!("impossible de miroiter tcp:{port} : {err}"),
+                );
+            }
+        }
+    }
+}
+
+async fn forward_mirror_logs<R>(reader: R, mgr: Arc<BridgeManager>)
+where
+    R: AsyncRead + Unpin,
+{
+    let mut lines = BufReader::new(reader).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let line = line.replace('\r', "");
+        if line.len() > 4000 || is_noise(&line) {
+            continue;
+        }
+        let level = level_for(&line);
+        mgr.log(level, "miroir", line);
+    }
+}
+
+async fn stop_mirror(mirror: &mut PortMirror) {
+    if mirror.pid > 0 {
+        kill_group(mirror.pid, libc::SIGTERM);
+    }
+    if tokio::time::timeout(Duration::from_millis(800), mirror.child.wait())
+        .await
+        .is_err()
+    {
+        if mirror.pid > 0 {
+            kill_group(mirror.pid, libc::SIGKILL);
+        }
+        let _ = mirror.child.kill().await;
+        let _ = mirror.child.wait().await;
+    }
+}
+
+async fn stop_all_mirrors(mirrors: &mut HashMap<u16, PortMirror>) {
+    let mut entries: Vec<PortMirror> = mirrors.drain().map(|(_, mirror)| mirror).collect();
+    for mirror in &entries {
+        if mirror.pid > 0 {
+            kill_group(mirror.pid, libc::SIGTERM);
+        }
+    }
+    for mirror in &mut entries {
+        if tokio::time::timeout(Duration::from_millis(800), mirror.child.wait())
+            .await
+            .is_err()
+        {
+            if mirror.pid > 0 {
+                kill_group(mirror.pid, libc::SIGKILL);
+            }
+            let _ = mirror.child.kill().await;
+            let _ = mirror.child.wait().await;
+        }
+    }
+}
+
 async fn handle_bridge_event(
     mgr: &Arc<BridgeManager>,
     state_tx: &watch::Sender<SessionState>,
@@ -757,7 +922,7 @@ async fn handle_bridge_event(
         mgr.log(
             LogLevel::Info,
             "bridge",
-            "tunnel SSH ouvert, attente du téléphone…",
+            "tunnel SSH ouvert, attente de l'appareil…",
         );
         return;
     }
@@ -776,9 +941,9 @@ async fn handle_bridge_event(
             mgr.log(
                 LogLevel::Success,
                 "bridge",
-                "téléphone détecté dans le workspace",
+                "appareil détecté dans le workspace",
             );
-            mgr.set_phase(Phase::Ready, "Téléphone visible dans le workspace")
+            mgr.set_phase(Phase::Ready, "Appareil visible dans le workspace")
                 .await;
         }
     } else if *ready {
@@ -787,15 +952,15 @@ async fn handle_bridge_event(
             mgr.log(
                 LogLevel::Warn,
                 "bridge",
-                "le téléphone n'est plus listé côté workspace (nouvelle vérification…)",
+                "l'appareil n'est plus listé côté workspace (nouvelle vérification…)",
             );
         }
         if *misses >= 3 {
             *ready = false;
             let _ = state_tx.send(SessionState::Gone(
-                "le téléphone a disparu du workspace".to_string(),
+                "l'appareil a disparu du workspace".to_string(),
             ));
-            mgr.set_phase(Phase::Error, "le téléphone a disparu du workspace")
+            mgr.set_phase(Phase::Error, "l'appareil a disparu du workspace")
                 .await;
         }
     }
@@ -896,6 +1061,13 @@ mod tests {
         assert!(!workspace_lists_device(list, "R58M12345AB"));
         assert!(!workspace_lists_device(list, "YDVCEE89RKA6NB"));
         assert!(!workspace_lists_device("", "YDVCEE89RKA6NBQK"));
+    }
+
+    #[test]
+    fn matches_waydroid_tcp_serials() {
+        let list = "List of devices attached;192.168.240.112:5555\tdevice product:waydroid_arm64 model:WayDroid;";
+        assert!(workspace_lists_device(list, "192.168.240.112:5555"));
+        assert!(!workspace_lists_device(list, "192.168.240.112"));
     }
 
     #[test]

@@ -2,9 +2,9 @@
 
 ![CI](https://github.com/AirbnbEcoPlus/coder-bridge/actions/workflows/ci.yml/badge.svg)
 
-Application desktop (Tauri v2 + Rust) qui expose un téléphone Android branché en **USB local** à un **workspace Coder distant**, sans `adb connect`, sans `adb tcpip` et sans câble partagé.
+Application desktop (Tauri v2 + Rust) qui expose un appareil Android local — **téléphone USB** ou **émulateur Waydroid** — à un **workspace Coder distant**, sans partage de câble ni `adb tcpip`.
 
-Le téléphone apparaît dans le workspace comme un appareil USB normal : `adb devices`, `scrcpy`, `logcat`, Gradle et Android Studio le voient directement.
+L'appareil apparaît dans le workspace comme un appareil ADB normal : `adb devices`, `scrcpy`, `logcat`, Gradle et Android Studio le voient directement. Waydroid est détecté automatiquement et connecté au serveur adb local sans téléphone USB branché.
 
 ![Interface de Coder Bridge](docs/ui.png)
 
@@ -13,17 +13,18 @@ Le téléphone apparaît dans le workspace comme un appareil USB normal : `adb d
 ```text
         machine locale                         workspace Coder
 ┌──────────────────────────────┐      ┌──────────────────────────────┐
-│ téléphone USB                │      │  sshd                        │
+│ téléphone USB / Waydroid     │      │  sshd                        │
 │    │ adb                     │      │   │ 127.0.0.1:5037 (ou repli)│
 │ serveur adb 127.0.0.1:5037   │◄─────┼───┘                          │
 └──────────────────────────────┘  -R  │  adb client → adb devices    │
                                       └──────────────────────────────┘
 ```
 
-1. Le serveur adb local détient le téléphone (USB).
+1. Le serveur adb local détient le téléphone USB ou Waydroid (`adb connect <IP>:5555`).
 2. `coder ssh -R <port>:127.0.0.1:5037 <workspace>` ouvre un tunnel inverse.
-3. Dans le workspace, le client adb trouve un serveur adb sur ce port : il voit le téléphone.
+3. Dans le workspace, le client adb trouve un serveur adb sur ce port : il voit l'appareil.
 4. Un script de supervision côté workspace renvoie la liste des appareils toutes les 5 s ; l'application passe en **Connecté** quand le serial attendu y figure vraiment.
+5. Les redirections `adb forward` créées sur la machine locale (VM Service de Flutter, scrcpy…) sont automatiquement répercutées dans le workspace : le port est réécouté sur `127.0.0.1` côté workspace et retiré quand la redirection disparaît.
 
 Conséquences : aucun effet de bord sur le téléphone (pas de mode tcpip persistant), et un état « connecté » vérifié plutôt que supposé.
 
@@ -32,6 +33,7 @@ Conséquences : aucun effet de bord sur le téléphone (pas de mode tcpip persis
 - Linux (X11 ou Wayland), WebKitGTK 4.1
 - `adb` local (`android-tools-adb`)
 - CLI `coder` connecté (`coder login`)
+- Pour Waydroid : une session démarrée (`waydroid session start`) ; l'application résout l'IP du conteneur et lance `adb connect <IP>:5555` elle-même
 - `adb` **dans le workspace** (même version de protocole que le local)
 - Règles udev Android si `adb` renvoie `no permissions`
 
@@ -102,12 +104,12 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
 ## Utilisation
 
-1. Branche le téléphone, active le débogage USB, accepte la popup d'autorisation.
-2. Choisis l'appareil et un workspace `running`.
-3. **Connecter le tunnel ADB** : l'état passe par *Détection USB → Préparation → Tunnel actif → Connecté*.
+1. Branche le téléphone avec le débogage USB activé et accepte la popup d'autorisation — **ou** démarre Waydroid (`waydroid session start`), sans USB nécessaire.
+2. Choisis l'appareil (USB ou Waydroid) et un workspace `running`.
+3. **Connecter le tunnel ADB** : l'état passe par *Détection appareil → Préparation → Tunnel actif → Connecté*.
 4. Fermer la fenêtre réduit l'application dans la barre système : le tunnel reste actif. **Quitter** depuis le menu de la barre système ferme le tunnel et les processus.
 
-Dans le workspace : `adb devices` doit lister le serial. Si le port 5037 était occupé, l'application se replie sur un port libre et affiche la commande à utiliser (`adb -P <port> devices`).
+Dans le workspace : `adb devices` doit lister le serial. Si le port 5037 était occupé, l'application se replie sur un port libre et affiche la commande à utiliser (`adb -P <port> devices`) ; pour les outils comme Flutter, exporte plutôt `ANDROID_ADB_SERVER_PORT=<port>` dans le workspace.
 
 ## Dépannage
 
@@ -117,16 +119,19 @@ Dans le workspace : `adb devices` doit lister le serial. Si le port 5037 était 
 | État `unauthorized` | popup USB non acceptée | déverrouille le téléphone, rebranche, accepte |
 | `adb introuvable` | paquet absent | `sudo apt install android-tools-adb` |
 | `adb absent du workspace` | outillage manquant côté workspace | `sudo apt install android-tools-adb` dans le workspace |
+| Waydroid absent de la liste | session arrêtée ou adb non joignable | `waydroid status`, `waydroid session start`, puis vérifie `adb connect <IP>:5555` |
 | `versions adb incompatibles` | client plus récent que le serveur | aligne les versions local/distant |
 | `remote port forwarding failed` | redirection refusée ou port pris | vérifie `AllowTcpForwarding` côté sshd, relance |
 | `workspace n'est pas démarré` | build arrêté | démarre-le depuis le dashboard Coder |
 | `le téléphone n'apparaît pas après 45 s` | adb distant bloqué | `adb -P <port> devices` dans le workspace, regarde la console |
+| `VM Service: Connection refused` (Flutter) | port `adb forward` non répercuté ou miroir en échec | vérifie la ligne `miroir` dans la console ; au besoin relance le pont puis `flutter run` |
+| Flutter ne voit pas l'appareil | pont sur un port de repli | `export ANDROID_ADB_SERVER_PORT=<port>` dans le workspace avant `flutter run` |
 
 Les avertissements `version mismatch` du CLI `coder` sont ignorés : seul le flux SSH compte.
 
 ## Limites connues
 
-- Le tunnel expose **tout le serveur adb local** : si plusieurs téléphones sont branchés, ils apparaissent tous dans le workspace (le filtrage par serveur adb n'existe pas).
+- Le tunnel expose **tout le serveur adb local** : tous les appareils USB et Waydroid connectés apparaissent dans le workspace (le filtrage par serveur adb n'existe pas). Les autres émulateurs et transports TCP restent filtrés.
 - Les versions de protocole adb locale et distante doivent être identiques, sinon le client distant tue le serveur qu'il trouve sur le tunnel.
 - Le shell distant doit fournir `bash` et `adb`.
 - Linux uniquement pour l'instant (le joint de processus et les chemins de paquets sont spécifiques).
@@ -136,7 +141,8 @@ Les avertissements `version mismatch` du CLI `coder` sont ignorés : seul le flu
 ```text
 src/                   frontend React (IPC `invoke` + événements)
 src-tauri/src/
-  adb_local.rs         `adb devices -l`, parsing, version de protocole
+  adb_local.rs         `adb devices -l`, parsing, `adb connect`, version de protocole
+  waydroid.rs          détection de Waydroid et résolution de son IP
   coder_cli.rs         `coder list`, préflight, spawn du tunnel -R
   manager.rs           machine à états, pipeline, supervision, logs
   monitor.rs           bouclage 2 s (USB perdu, auto-connexion)

@@ -8,6 +8,7 @@ mod monitor;
 mod paths;
 mod settings;
 mod tray;
+mod waydroid;
 
 use std::sync::Arc;
 

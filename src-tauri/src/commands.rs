@@ -13,7 +13,7 @@ fn describe(err: impl std::fmt::Display) -> String {
 
 #[tauri::command]
 pub async fn get_devices() -> Result<Vec<AndroidDevice>, String> {
-    adb_local::list_usb_devices().await.map_err(describe)
+    adb_local::list_available_devices().await.map_err(describe)
 }
 
 #[tauri::command]

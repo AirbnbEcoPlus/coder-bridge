@@ -333,6 +333,34 @@ pub fn spawn_tunnel(spec: &TunnelSpec) -> Result<Child, BridgeError> {
     cmd.spawn().map_err(map_spawn)
 }
 
+/// Spawn a secondary `coder ssh` mirroring a host TCP port into the workspace
+/// loopback. `adb forward` listeners live on the adb server host, so without
+/// this mirror a workspace client (Flutter VM service, scrcpy…) gets
+/// `Connection refused` on the forwarded port.
+pub fn spawn_port_mirror(workspace: &str, port: u16) -> Result<Child, BridgeError> {
+    let forward = format!("{port}:127.0.0.1:{port}");
+    let mut cmd = Command::new("coder");
+    cmd.arg("ssh")
+        .arg("--disable-autostart")
+        .arg("-R")
+        .arg(&forward)
+        .arg(workspace)
+        .arg("--")
+        .arg("bash")
+        .arg("-c")
+        .arg("while :; do sleep 3600; done")
+        .env("PATH", crate::paths::search_path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    // Own process group, like the main tunnel, so teardown kills helpers.
+    cmd.process_group(0);
+
+    cmd.spawn().map_err(map_spawn)
+}
+
 /// Prefix used by the remote script to send machine-readable events.
 pub const BRIDGE_PREFIX: &str = "@@bridge@@";
 

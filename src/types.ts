@@ -27,13 +27,15 @@ export interface BridgeStatus {
   connectedSince: number | null;
 }
 
+export type DeviceKind = "usb" | "waydroid" | "other";
+
 export interface AndroidDevice {
   serial: string;
   state: string;
   model: string | null;
   product: string | null;
   usb_port: string | null;
-  is_usb: boolean;
+  kind: DeviceKind;
 }
 
 export interface LatestBuild {

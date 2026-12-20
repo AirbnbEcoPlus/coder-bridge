@@ -5,7 +5,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::manager::BridgeManager;
 
-/// Polls the USB side and the auto-connect preference every two seconds.
+/// Polls the local devices and the auto-connect preference every two seconds.
 ///
 /// The remote side is not polled from here: the tunnel's own supervision loop
 /// reports the workspace device list, which avoids one SSH session per tick.

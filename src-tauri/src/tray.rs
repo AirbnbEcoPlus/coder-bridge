@@ -28,7 +28,7 @@ impl TrayHandles {
 fn phase_label(status: &BridgeStatus) -> String {
     match status.phase {
         Phase::Idle => "déconnecté".to_string(),
-        Phase::Detecting => "détection USB".to_string(),
+        Phase::Detecting => "détection appareil".to_string(),
         Phase::Preparing => "préparation".to_string(),
         Phase::Tunneling => "tunnel en cours".to_string(),
         Phase::Ready => match &status.workspace {

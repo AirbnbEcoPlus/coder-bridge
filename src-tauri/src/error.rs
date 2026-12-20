@@ -15,16 +15,16 @@ pub enum BridgeError {
     #[error("le CLI `coder` n'est pas connecté : lance `coder login <url>`")]
     CoderNotLoggedIn,
 
-    #[error("aucun appareil Android physique n'est branché en USB")]
+    #[error("aucun appareil Android (USB ou Waydroid) n'est détecté")]
     NoDevice,
 
-    #[error("appareil « {serial} » non autorisé : accepte la popup « Autoriser le débogage USB » sur l'écran du téléphone")]
+    #[error("appareil « {serial} » non autorisé : accepte la demande « Autoriser le débogage » sur son écran")]
     Unauthorized { serial: String },
 
     #[error("appareil « {serial} » en état `{state}` : impossible de démarrer le pont")]
     DeviceNotReady { serial: String, state: String },
 
-    #[error("l'appareil « {serial} » n'est plus branché en USB")]
+    #[error("l'appareil « {serial} » n'est plus détecté")]
     DeviceGone { serial: String },
 
     #[error("workspace « {workspace} » introuvable : vérifie `coder list`")]
@@ -42,7 +42,7 @@ pub enum BridgeError {
     #[error("aucun port libre trouvé dans le workspace")]
     NoRemotePort,
 
-    #[error("le téléphone n'apparaît pas dans le workspace après {secs}s : `adb devices` distant ne le liste pas")]
+    #[error("l'appareil n'apparaît pas dans le workspace après {secs}s : `adb devices` distant ne le liste pas")]
     ReadyTimeout { secs: u64 },
 
     #[error("échec de `{cmd}` : {detail}")]
@@ -103,15 +103,15 @@ impl BridgeError {
                 "Dans un terminal : `coder login https://ton-instance-coder`, puis `coder whoami` pour vérifier.",
             ),
             BridgeError::NoDevice => Some(
-                "Branche le téléphone, active le débogage USB dans les options développeur, puis autorise l'ordinateur.",
+                "Branche un téléphone (débogage USB activé) ou démarre Waydroid (`waydroid session start`).",
             ),
             BridgeError::Unauthorized { .. } => Some(
-                "Déverrouille le téléphone, débranche/rebranche le câble et accepte « Autoriser le débogage USB » (coche « Toujours autoriser »).",
+                "Déverrouille le téléphone, débranche/rebranche le câble et accepte « Autoriser le débogage USB » (coche « Toujours autoriser »). Pour Waydroid, vérifie que la session est prête.",
             ),
             BridgeError::DeviceNotReady { .. } => Some(
-                "Sur Linux, l'erreur `no permissions` vient presque toujours des règles udev (vendor id du téléphone).",
+                "Sur Linux, l'erreur `no permissions` vient presque toujours des règles udev (vendor id du téléphone). Pour Waydroid, attends la fin du démarrage ou vérifie `adb connect <IP>:5555`.",
             ),
-            BridgeError::DeviceGone { .. } => Some("Rebranche le câble : le pont a été fermé pour éviter un tunnel fantôme."),
+            BridgeError::DeviceGone { .. } => Some("Rebranche le câble ou relance Waydroid : le pont a été fermé pour éviter un tunnel fantôme."),
             BridgeError::WorkspaceNotRunning { .. } => Some("Démarre le workspace depuis le dashboard Coder, puis réessaie."),
             BridgeError::RemoteAdbMissing => Some(
                 "Dans le workspace : `sudo apt install android-tools-adb` (ou l'équivalent de ta distribution).",
@@ -120,7 +120,7 @@ impl BridgeError {
                 "Aligne les versions d'adb local et distant : un client plus récent tue le serveur adb qu'il trouve sur le tunnel.",
             ),
             BridgeError::ReadyTimeout { .. } => Some(
-                "Diagnostic : dans le workspace, lance `adb -P <port> devices`. Vérifie que le téléphone est déverrouillé et autorisé.",
+                "Diagnostic : dans le workspace, lance `adb -P <port> devices`. Vérifie que l'appareil est déverrouillé et autorisé.",
             ),
             BridgeError::NoRemotePort => Some("Un autre processus occupe toute la plage de ports testée. Libère un port ou relance le workspace."),
             BridgeError::Busy => Some("Attends la fin de l'opération en cours."),

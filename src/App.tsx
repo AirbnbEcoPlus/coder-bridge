@@ -16,7 +16,7 @@ const APP_VERSION = "v0.3.0";
 
 const PHASE_LABEL: Record<Phase, string> = {
   idle: "Déconnecté",
-  detecting: "Détection USB",
+  detecting: "Détection appareil",
   preparing: "Préparation",
   tunneling: "Tunnel actif",
   ready: "Connecté",
@@ -26,7 +26,7 @@ const PHASE_LABEL: Record<Phase, string> = {
 
 const PHASE_TITLE: Record<Phase, string> = {
   idle: "En veille",
-  detecting: "Détection USB",
+  detecting: "Détection appareil",
   preparing: "Préflight",
   tunneling: "Tunnel en cours",
   ready: "Pont prêt",
@@ -47,7 +47,7 @@ const PHASE_STAMP: Record<Phase, string> = {
 type StepState = "done" | "active" | "pending" | "error";
 
 const STEPS: Array<{ num: string; label: string }> = [
-  { num: "01", label: "USB" },
+  { num: "01", label: "APPAREIL" },
   { num: "02", label: "PRÉFLIGHT" },
   { num: "03", label: "TUNNEL" },
   { num: "04", label: "PRÊT" },
@@ -434,6 +434,10 @@ export default function App() {
   const errorMessage = actionError ?? status?.error?.message ?? message;
   const errorHint = actionError !== null ? null : (status?.error?.hint ?? null);
   const readySerial = status?.serial ?? serial;
+  const adbWorkspaceCommand =
+    remotePort !== null
+      ? `export ANDROID_ADB_SERVER_PORT=${remotePort} && adb -P ${remotePort} devices`
+      : "";
   const scrcpyCommand = `scrcpy -s ${readySerial || "<serial>"}`;
   const adbIcon: IconName = environment
     ? environment.adbVersion
@@ -608,23 +612,21 @@ export default function App() {
             {remotePort !== 5037 && (
               <p className="note warn">
                 Port 5037 occupé dans le workspace : repli sur {remotePort}. Côté workspace,
-                utilise <code>adb -P {remotePort} devices</code>.
+                utilise <code>{adbWorkspaceCommand}</code>.
               </p>
             )}
             <div className="copy-grid">
               <button
                 type="button"
                 className="copy-btn"
-                onClick={() =>
-                  void copyFeedback("adb-cmd", `adb -P ${remotePort} devices`)
-                }
+                onClick={() => void copyFeedback("adb-cmd", adbWorkspaceCommand)}
               >
                 <Icon name={copiedKey === "adb-cmd" ? "check" : "content_copy"} size={18} />
                 {copiedKey === "adb-cmd" ? (
                   <span>Copié ✓</span>
                 ) : (
                   <span>
-                    Copier <code>adb -P {remotePort} devices</code>
+                    Copier <code>{adbWorkspaceCommand}</code>
                   </span>
                 )}
               </button>
@@ -670,8 +672,8 @@ export default function App() {
               </button>
             </div>
             <p className="tool-note">
-              scrcpy se lance sur ce poste (le téléphone est en USB local) avec{" "}
-              <code>{scrcpyCommand}</code>.
+              scrcpy se lance sur ce poste (l'appareil est connecté localement, en USB ou via
+              Waydroid) avec <code>{scrcpyCommand}</code>.
             </p>
           </div>
         )}
@@ -729,7 +731,7 @@ export default function App() {
             <span>01</span>
           </span>
           <h2 id="device-heading" className="panel-title">
-            TÉLÉPHONE USB
+            APPAREILS
           </h2>
           <button
             type="button"
@@ -745,11 +747,11 @@ export default function App() {
 
         {devices.length === 0 ? (
           <div className="empty-state">
-            <strong>Aucun appareil USB détecté.</strong>
-            <span>Branche un téléphone et active le débogage USB.</span>
+            <strong>Aucun appareil détecté.</strong>
+            <span>Branche un téléphone en USB ou démarre Waydroid (waydroid session start).</span>
           </div>
         ) : (
-          <div className="device-list" role="group" aria-label="Appareils USB">
+          <div className="device-list" role="group" aria-label="Appareils disponibles">
             {devices.map((device) => {
               const selected = device.serial === serial;
               const copyKey = `serial:${device.serial}`;
@@ -785,7 +787,11 @@ export default function App() {
                           {device.state}
                         </span>
                         <span className="device-port">
-                          {device.usb_port ? `USB ${device.usb_port}` : "port USB ?"}
+                          {device.kind === "waydroid"
+                            ? "Waydroid"
+                            : device.usb_port
+                              ? `USB ${device.usb_port}`
+                              : "USB"}
                         </span>
                       </span>
                     </span>
@@ -809,7 +815,9 @@ export default function App() {
         )}
         {selectedDevice && selectedDevice.state === "unauthorized" && (
           <p className="note warn">
-            Téléphone non autorisé : accepte « Autoriser le débogage USB » sur son écran.
+            {selectedDevice.kind === "waydroid"
+              ? "Waydroid non autorisé : accepte la demande de débogage ADB dans l'émulateur."
+              : "Téléphone non autorisé : accepte « Autoriser le débogage USB » sur son écran."}
           </p>
         )}
         {selectedDevice &&
@@ -902,7 +910,7 @@ export default function App() {
         <span className="switch-track" aria-hidden="true">
           <span className="switch-thumb" />
         </span>
-        <span className="switch-label">Connexion automatique au branchement USB</span>
+        <span className="switch-label">Connexion automatique dès qu'un appareil est détecté</span>
       </label>
 
       <button
@@ -1114,7 +1122,7 @@ export default function App() {
       </section>
 
       <footer className="foot">
-        <span>Pont ADB USB → workspace Coder</span>
+        <span>Pont ADB local → workspace Coder</span>
         <span>Ctrl+Entrée · Ctrl+L</span>
       </footer>
 
