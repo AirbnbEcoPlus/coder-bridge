@@ -14,7 +14,7 @@ import type {
   Phase,
 } from "./types";
 
-const APP_VERSION = "v0.4.1";
+const APP_VERSION = "v0.5.0";
 
 const PHASE_LABEL: Record<Phase, string> = {
   idle: "Déconnecté",
