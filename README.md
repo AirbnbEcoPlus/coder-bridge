@@ -2,9 +2,9 @@
 
 ![CI](https://github.com/AirbnbEcoPlus/coder-bridge/actions/workflows/ci.yml/badge.svg)
 
-Application desktop (Tauri v2 + Rust) qui expose un appareil Android local — **téléphone USB** ou **émulateur Waydroid** — à un **workspace Coder distant**, sans partage de câble ni `adb tcpip`.
+Application desktop (Tauri v2 + Rust) qui expose un appareil Android local — **téléphone USB**, **émulateur Waydroid** ou **appareil en débogage sans fil** — à un **workspace Coder distant**, sans partage de câble ni `adb tcpip`.
 
-L'appareil apparaît dans le workspace comme un appareil ADB normal : `adb devices`, `scrcpy`, `logcat`, Gradle et Android Studio le voient directement. Waydroid est détecté automatiquement et connecté au serveur adb local sans téléphone USB branché.
+L'appareil apparaît dans le workspace comme un appareil ADB normal : `adb devices`, `scrcpy`, `logcat`, Gradle et Android Studio le voient directement. Waydroid est détecté automatiquement et connecté au serveur adb local sans téléphone USB branché. Un appareil en débogage sans fil (Android 11+) peut être appairé (`adb pair`) puis connecté (`adb connect`) depuis l'application, avec découverte mDNS des services à proximité.
 
 ![Interface de Coder Bridge](docs/ui.png)
 
@@ -25,8 +25,11 @@ L'appareil apparaît dans le workspace comme un appareil ADB normal : `adb devic
 3. Dans le workspace, le client adb trouve un serveur adb sur ce port : il voit l'appareil.
 4. Un script de supervision côté workspace renvoie la liste des appareils toutes les 5 s ; l'application passe en **Connecté** quand le serial attendu y figure vraiment.
 5. Les redirections `adb forward` créées sur la machine locale (VM Service de Flutter, scrcpy…) sont automatiquement répercutées dans le workspace : le port est réécouté sur `127.0.0.1` côté workspace et retiré quand la redirection disparaît.
+6. Les redirections `adb reverse` sont miroitées dans l'autre sens : le serveur adb local diale `127.0.0.1:<port>` sur la machine locale, et un tunnel `coder ssh -L <port>:127.0.0.1:<port>` remet la connexion au service qui écoute sur le même port dans le workspace. Désactivable via le réglage « Miroiter les redirections adb reverse ».
 
 Conséquences : aucun effet de bord sur le téléphone (pas de mode tcpip persistant), et un état « connecté » vérifié plutôt que supposé.
+
+L'onglet **Outils** (quand le pont est prêt) utilise l'adb local pour les actions locales sur l'appareil : logcat en direct avec filtres, capture d'écran, commandes `adb shell` rapides, installation d'APK et lancement de `scrcpy -s <serial>`.
 
 ## Prérequis
 
@@ -104,10 +107,11 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
 ## Utilisation
 
-1. Branche le téléphone avec le débogage USB activé et accepte la popup d'autorisation — **ou** démarre Waydroid (`waydroid session start`), sans USB nécessaire.
-2. Choisis l'appareil (USB ou Waydroid) et un workspace `running`.
+1. Branche le téléphone avec le débogage USB activé et accepte la popup d'autorisation — **ou** démarre Waydroid (`waydroid session start`), sans USB nécessaire — **ou** ajoute un appareil réseau depuis la section « Appareils » (IP + port, avec appairage `adb pair` si nécessaire).
+2. Choisis l'appareil (USB, Waydroid ou réseau) et un workspace `running`.
 3. **Connecter le tunnel ADB** : l'état passe par *Détection appareil → Préparation → Tunnel actif → Connecté*.
 4. Fermer la fenêtre réduit l'application dans la barre système : le tunnel reste actif. **Quitter** depuis le menu de la barre système ferme le tunnel et les processus.
+5. L'onglet **Outils** donne accès au logcat, à la capture d'écran, aux commandes shell et à l'installation d'APK ; scrcpy peut être lancé depuis l'app (binaire `scrcpy` requis sur ce poste).
 
 Dans le workspace : `adb devices` doit lister le serial. Si le port 5037 était occupé, l'application se replie sur un port libre et affiche la commande à utiliser (`adb -P <port> devices`) ; pour les outils comme Flutter, exporte plutôt `ANDROID_ADB_SERVER_PORT=<port>` dans le workspace.
 
@@ -126,12 +130,17 @@ Dans le workspace : `adb devices` doit lister le serial. Si le port 5037 était 
 | `le téléphone n'apparaît pas après 45 s` | adb distant bloqué | `adb -P <port> devices` dans le workspace, regarde la console |
 | `VM Service: Connection refused` (Flutter) | port `adb forward` non répercuté ou miroir en échec | vérifie la ligne `miroir` dans la console ; au besoin relance le pont puis `flutter run` |
 | Flutter ne voit pas l'appareil | pont sur un port de repli | `export ANDROID_ADB_SERVER_PORT=<port>` dans le workspace avant `flutter run` |
+| `adb pair` échoue | mauvais port ou code expiré | ouvre « Associer l'appareil avec un code » et utilise le port d'appairage (différent du port de connexion) et le code affiché |
+| Appareil réseau introuvable après redémarrage | port wireless debugging modifié | réactive le débogage sans fil et utilise « Actualiser » dans les services mDNS ou re-saisis IP:port |
+| `adb reverse` ne joint pas le service du workspace | miroir reverse désactivé ou port déjà pris localement | vérifie le réglage « Miroiter les redirections adb reverse » et la liste des redirections dans le pont prêt |
+| scrcpy introuvable dans Outils | binaire absent localement | installe `scrcpy` sur ce poste (paquet `scrcpy`) |
 
 Les avertissements `version mismatch` du CLI `coder` sont ignorés : seul le flux SSH compte.
 
 ## Limites connues
 
-- Le tunnel expose **tout le serveur adb local** : tous les appareils USB et Waydroid connectés apparaissent dans le workspace (le filtrage par serveur adb n'existe pas). Les autres émulateurs et transports TCP restent filtrés.
+- Le tunnel expose **tout le serveur adb local** : tous les appareils USB, Waydroid et réseau connectés apparaissent dans le workspace (le filtrage par serveur adb n'existe pas). Seuls les appareils réseau explicitement ajoutés sont listés dans l'app ; les autres émulateurs et transports TCP restent filtrés.
+- Un miroir `adb reverse` route le téléphone vers le service du **workspace** sur le même port ; si le service visé tourne sur la machine locale, désactive le miroir reverse (le tunnel `ssh -L` échoue de toute façon si le port local est déjà occupé).
 - Les versions de protocole adb locale et distante doivent être identiques, sinon le client distant tue le serveur qu'il trouve sur le tunnel.
 - Le shell distant doit fournir `bash` et `adb`.
 - Linux uniquement pour l'instant (le joint de processus et les chemins de paquets sont spécifiques).
@@ -147,7 +156,8 @@ src-tauri/src/
   manager.rs           machine à états, pipeline, supervision, logs
   monitor.rs           bouclage 2 s (USB perdu, auto-connexion)
   tray.rs              barre système et menu
-  settings.rs          préférences persistées
+  settings.rs          préférences persistées (auto-connexion, miroir reverse, appareils réseau)
+  tools.rs             outils locaux : logcat, capture, shell, APK, scrcpy
   commands.rs          commandes IPC
 ```
 

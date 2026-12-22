@@ -13,6 +13,14 @@ export interface ErrorPayload {
   hint: string | null;
 }
 
+export type MirrorDirection = "forward" | "reverse";
+
+export interface PortMirrorInfo {
+  direction: MirrorDirection;
+  port: number;
+  devicePort: number | null;
+}
+
 export interface BridgeStatus {
   phase: Phase;
   message: string;
@@ -20,14 +28,42 @@ export interface BridgeStatus {
   workspace: string | null;
   remotePort: number | null;
   autoConnect: boolean;
+  mirrorReverse: boolean;
   lastSerial: string | null;
   lastWorkspace: string | null;
   error: ErrorPayload | null;
   /** Milliseconds since the Unix epoch when the bridge reached `ready`. */
   connectedSince: number | null;
+  /** Active adb forward/reverse port mirrors for this session. */
+  mirrors: PortMirrorInfo[];
 }
 
-export type DeviceKind = "usb" | "waydroid" | "other";
+export type DeviceKind = "usb" | "waydroid" | "network" | "other";
+
+export interface MdnsService {
+  name: string;
+  service: string;
+  address: string;
+}
+
+export interface LogcatEntry {
+  time: string;
+  level: string;
+  tag: string;
+  message: string;
+}
+
+export interface ShellResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  durationMs: number;
+}
+
+export interface ToolState {
+  logcatRunning: boolean;
+  scrcpyRunning: boolean;
+}
 
 export interface AndroidDevice {
   serial: string;

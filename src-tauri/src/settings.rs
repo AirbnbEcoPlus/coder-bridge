@@ -3,13 +3,28 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-/// Small persisted state: auto-connect preference and last selection.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// Small persisted state: preferences and remembered devices/workspaces.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub auto_connect: bool,
+    pub mirror_reverse: bool,
     pub last_serial: Option<String>,
     pub last_workspace: Option<String>,
+    /// Serial (`host:port`) of network devices explicitly added by the user.
+    pub network_devices: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            auto_connect: false,
+            mirror_reverse: true,
+            last_serial: None,
+            last_workspace: None,
+            network_devices: Vec::new(),
+        }
+    }
 }
 
 impl Settings {
@@ -42,5 +57,27 @@ impl Settings {
                 eprintln!("coder-bridge: impossible d'écrire {:?}: {err}", path);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_enable_reverse_mirroring() {
+        let settings = Settings::default();
+        assert!(settings.mirror_reverse);
+        assert!(settings.network_devices.is_empty());
+    }
+
+    #[test]
+    fn old_settings_files_get_new_defaults() {
+        let parsed: Settings =
+            serde_json::from_str(r#"{"autoConnect":true,"lastSerial":"abc"}"#).unwrap();
+        assert!(parsed.auto_connect);
+        assert!(parsed.mirror_reverse);
+        assert_eq!(parsed.last_serial.as_deref(), Some("abc"));
+        assert!(parsed.network_devices.is_empty());
     }
 }

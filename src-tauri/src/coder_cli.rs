@@ -332,12 +332,24 @@ pub fn spawn_tunnel(spec: &TunnelSpec) -> Result<Child, BridgeError> {
 /// this mirror a workspace client (Flutter VM service, scrcpy…) gets
 /// `Connection refused` on the forwarded port.
 pub fn spawn_port_mirror(workspace: &str, port: u16) -> Result<Child, BridgeError> {
+    spawn_mirror(workspace, port, "-R")
+}
+
+/// Spawn a local `ssh -L` tunnel forwarding a host loopback port into the
+/// workspace. Used to mirror `adb reverse` mappings: the local adb server dials
+/// `127.0.0.1:<port>` on this machine, and this tunnel hands the connection to
+/// the service listening on the same port in the workspace.
+pub fn spawn_reverse_mirror(workspace: &str, port: u16) -> Result<Child, BridgeError> {
+    spawn_mirror(workspace, port, "-L")
+}
+
+fn spawn_mirror(workspace: &str, port: u16, direction: &str) -> Result<Child, BridgeError> {
     let forward = format!("{port}:127.0.0.1:{port}");
     let script = shell_quote(MIRROR_SCRIPT);
     let mut cmd = Command::new("coder");
     cmd.arg("ssh")
         .arg("--disable-autostart")
-        .arg("-R")
+        .arg(direction)
         .arg(&forward)
         .arg(workspace)
         .arg("--")

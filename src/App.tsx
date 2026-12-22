@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 
 import { api } from "./api";
+import ToolsPanel from "./ToolsPanel";
 import type {
   AndroidDevice,
   BridgeStatus,
@@ -9,6 +10,7 @@ import type {
   EnvironmentInfo,
   LogLevel,
   LogLine,
+  MdnsService,
   Phase,
 } from "./types";
 
@@ -222,6 +224,7 @@ function Logo() {
 }
 
 export default function App() {
+  const [tab, setTab] = useState<"bridge" | "tools">("bridge");
   const [status, setStatus] = useState<BridgeStatus | null>(null);
   const [workspaces, setWorkspaces] = useState<CoderWorkspace[]>([]);
   const [devices, setDevices] = useState<AndroidDevice[]>([]);
@@ -241,6 +244,20 @@ export default function App() {
   const [deviceError, setDeviceError] = useState<string | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  const [networkOpen, setNetworkOpen] = useState(false);
+  const [netHost, setNetHost] = useState("");
+  const [netPort, setNetPort] = useState("5555");
+  const [netPairPort, setNetPairPort] = useState("");
+  const [netCode, setNetCode] = useState("");
+  const [netBusy, setNetBusy] = useState<"pair" | "connect" | null>(null);
+  const [netMessage, setNetMessage] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const [mdnsServices, setMdnsServices] = useState<MdnsService[]>([]);
+  const [mdnsLoading, setMdnsLoading] = useState(false);
+  const [mdnsError, setMdnsError] = useState<string | null>(null);
 
   const logRef = useRef<HTMLDivElement | null>(null);
   const hydrated = useRef(false);
@@ -524,6 +541,95 @@ export default function App() {
     }
   }
 
+  async function toggleMirrorReverse(next: boolean) {
+    setStatus((previous) =>
+      previous ? { ...previous, mirrorReverse: next } : previous,
+    );
+    try {
+      await api.setMirrorReverse(next);
+    } catch (err) {
+      setActionError(String(err));
+    }
+  }
+
+  const discoverMdns = useCallback(async () => {
+    setMdnsLoading(true);
+    setMdnsError(null);
+    try {
+      const list = await api.discoverNetworkDevices();
+      setMdnsServices(list);
+    } catch (err) {
+      setMdnsServices([]);
+      setMdnsError(String(err));
+    } finally {
+      setMdnsLoading(false);
+    }
+  }, []);
+
+  const connectNetworkDevice = useCallback(
+    async (address?: string) => {
+      const target = (address ?? `${netHost.trim()}:${netPort.trim()}`).trim();
+      if (!target || target.endsWith(":")) {
+        setNetMessage({ ok: false, text: "Renseigne une adresse IP et un port." });
+        return;
+      }
+      setNetBusy("connect");
+      setNetMessage(null);
+      try {
+        const serial = await api.connectNetworkDevice(target);
+        setNetMessage({ ok: true, text: `Connecté : ${serial}` });
+        if (!active) {
+          setSerial(serial);
+        }
+        await refreshDevices();
+      } catch (err) {
+        setNetMessage({ ok: false, text: String(err) });
+      } finally {
+        setNetBusy(null);
+      }
+    },
+    [netHost, netPort, active, refreshDevices],
+  );
+
+  const pairNetworkDevice = useCallback(async () => {
+    const host = netHost.trim();
+    const port = netPairPort.trim();
+    if (!host || !port) {
+      setNetMessage({
+        ok: false,
+        text: "Renseigne l'IP et le port d'appairage affichés sur le téléphone.",
+      });
+      return;
+    }
+    setNetBusy("pair");
+    setNetMessage(null);
+    try {
+      await api.pairNetworkDevice(`${host}:${port}`, netCode.trim());
+      setNetMessage({
+        ok: true,
+        text: "Appairage réussi. Utilise maintenant le port de connexion affiché dans « Débogage sans fil ».",
+      });
+      setNetCode("");
+    } catch (err) {
+      setNetMessage({ ok: false, text: String(err) });
+    } finally {
+      setNetBusy(null);
+    }
+  }, [netHost, netPairPort, netCode]);
+
+  const forgetNetworkDevice = useCallback(
+    async (deviceSerial: string) => {
+      setNetMessage(null);
+      try {
+        await api.forgetNetworkDevice(deviceSerial);
+        await refreshDevices();
+      } catch (err) {
+        setNetMessage({ ok: false, text: String(err) });
+      }
+    },
+    [refreshDevices],
+  );
+
   function buildDiagnostic(): string {
     const deviceLabel = selectedDevice
       ? `${selectedDevice.model ?? "Android"} (${selectedDevice.serial})`
@@ -579,6 +685,39 @@ export default function App() {
         <span className={`state-stamp stamp-${phase}`}>{PHASE_STAMP[phase]}</span>
       </header>
 
+      <nav className="tabs" role="tablist" aria-label="Sections de l'application">
+        <button
+          type="button"
+          role="tab"
+          id="tab-bridge"
+          aria-selected={tab === "bridge"}
+          aria-controls="panel-bridge"
+          className={`tab-btn${tab === "bridge" ? " active" : ""}`}
+          onClick={() => setTab("bridge")}
+        >
+          Pont ADB
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="tab-tools"
+          aria-selected={tab === "tools"}
+          aria-controls="panel-tools"
+          className={`tab-btn${tab === "tools" ? " active" : ""}`}
+          onClick={() => setTab("tools")}
+        >
+          Outils
+          {connected && <span className="tab-dot" aria-hidden="true" />}
+        </button>
+      </nav>
+
+      <div
+        className="tab-panel"
+        id="panel-bridge"
+        role="tabpanel"
+        aria-labelledby="tab-bridge"
+        hidden={tab !== "bridge"}
+      >
       <section className={`hero phase-${phase}`} aria-live="polite">
         <div className="hero-top">
           <span className={`led led-${phase}`} aria-hidden="true" />
@@ -672,9 +811,31 @@ export default function App() {
               </button>
             </div>
             <p className="tool-note">
-              scrcpy se lance sur ce poste (l'appareil est connecté localement, en USB ou via
-              Waydroid) avec <code>{scrcpyCommand}</code>.
+              scrcpy se lance sur ce poste (l'appareil est connecté localement, en USB, via
+              Waydroid ou en réseau) avec <code>{scrcpyCommand}</code>.
             </p>
+            {(status?.mirrors?.length ?? 0) > 0 && (
+              <div className="mirrors-box">
+                <span className="mirrors-title">REDIRECTIONS MIROITÉES</span>
+                <ul className="mirrors-list">
+                  {status?.mirrors.map((mirror) => (
+                    <li
+                      key={`${mirror.direction}-${mirror.port}-${mirror.devicePort ?? ""}`}
+                      className="mirror-row"
+                    >
+                      <span className="mirror-kind">
+                        {mirror.direction === "forward" ? "forward" : "reverse"}
+                      </span>
+                      <span className="mirror-ports">
+                        {mirror.direction === "forward"
+                          ? `tcp:${mirror.port} → workspace`
+                          : `appareil tcp:${mirror.devicePort ?? mirror.port} → workspace tcp:${mirror.port}`}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
 
@@ -748,7 +909,10 @@ export default function App() {
         {devices.length === 0 ? (
           <div className="empty-state">
             <strong>Aucun appareil détecté.</strong>
-            <span>Branche un téléphone en USB ou démarre Waydroid (waydroid session start).</span>
+            <span>
+              Branche un téléphone en USB, démarre Waydroid (waydroid session start) ou ajoute
+              un appareil réseau.
+            </span>
           </div>
         ) : (
           <div className="device-list" role="group" aria-label="Appareils disponibles">
@@ -789,25 +953,40 @@ export default function App() {
                         <span className="device-port">
                           {device.kind === "waydroid"
                             ? "Waydroid"
-                            : device.usb_port
-                              ? `USB ${device.usb_port}`
-                              : "USB"}
+                            : device.kind === "network"
+                              ? "Wi-Fi"
+                              : device.usb_port
+                                ? `USB ${device.usb_port}`
+                                : "USB"}
                         </span>
                       </span>
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    onClick={() => void copyFeedback(copyKey, device.serial)}
-                    aria-label={`Copier le serial ${device.serial}`}
-                  >
-                    <Icon
-                      name={copiedKey === copyKey ? "check" : "content_copy"}
-                      size={16}
-                    />
-                    <span>{copiedKey === copyKey ? "Copié ✓" : "Copier"}</span>
-                  </button>
+                  <div className="device-actions">
+                    <button
+                      type="button"
+                      className="mini-btn"
+                      onClick={() => void copyFeedback(copyKey, device.serial)}
+                      aria-label={`Copier le serial ${device.serial}`}
+                    >
+                      <Icon
+                        name={copiedKey === copyKey ? "check" : "content_copy"}
+                        size={16}
+                      />
+                      <span>{copiedKey === copyKey ? "Copié ✓" : "Copier"}</span>
+                    </button>
+                    {device.kind === "network" && (
+                      <button
+                        type="button"
+                        className="mini-btn"
+                        disabled={active}
+                        onClick={() => void forgetNetworkDevice(device.serial)}
+                        aria-label={`Oublier l'appareil réseau ${device.serial}`}
+                      >
+                        <span>Oublier</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -824,10 +1003,171 @@ export default function App() {
           selectedDevice.state !== "device" &&
           selectedDevice.state !== "unauthorized" && (
             <p className="note warn">
-              Appareil en état <code>{selectedDevice.state}</code> : impossible de démarrer le pont.
+              {selectedDevice.kind === "network" ? (
+                <>
+                  Appareil réseau hors ligne : <code>adb connect</code> sera retenté au
+                  démarrage du pont ou via « Ajouter ».
+                </>
+              ) : (
+                <>
+                  Appareil en état <code>{selectedDevice.state}</code> : impossible de démarrer
+                  le pont.
+                </>
+              )}
             </p>
           )}
         {deviceError && <p className="note err">{deviceError}</p>}
+
+        <div className="network-box">
+          <div className="network-head">
+            <div>
+              <strong>Appareil réseau</strong>
+              <span className="muted"> · débogage sans fil (adb connect / adb pair)</span>
+            </div>
+            <button
+              type="button"
+              className="text-btn"
+              onClick={() => {
+                const next = !networkOpen;
+                setNetworkOpen(next);
+                setNetMessage(null);
+                if (next) {
+                  void discoverMdns();
+                }
+              }}
+            >
+              {networkOpen ? "Fermer" : "Ajouter"}
+            </button>
+          </div>
+
+          {networkOpen && (
+            <div className="network-form">
+              <div className="network-row">
+                <label className="field">
+                  <span>Adresse IP / hôte</span>
+                  <input
+                    type="text"
+                    className="tool-input"
+                    value={netHost}
+                    onChange={(event) => setNetHost(event.target.value)}
+                    placeholder="192.168.1.42"
+                    autoComplete="off"
+                  />
+                </label>
+                <label className="field port-field">
+                  <span>Port de connexion</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="tool-input"
+                    value={netPort}
+                    onChange={(event) => setNetPort(event.target.value)}
+                    placeholder="5555"
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                className="tool-btn primary"
+                disabled={netBusy !== null}
+                onClick={() => void connectNetworkDevice()}
+              >
+                {netBusy === "connect" ? "Connexion…" : "Connecter l'appareil"}
+              </button>
+
+              <div className="pair-block">
+                <span className="pair-title">Appairage (Android 11+)</span>
+                <p className="tool-hint">
+                  Sur le téléphone : Débogage sans fil → Associer l'appareil avec un code.
+                  Saisis le port d'appairage et le code à 6 chiffres, puis connecte-toi avec
+                  le port affiché par « Débogage sans fil ».
+                </p>
+                <div className="network-row">
+                  <label className="field port-field">
+                    <span>Port d'appairage</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      className="tool-input"
+                      value={netPairPort}
+                      onChange={(event) => setNetPairPort(event.target.value)}
+                      placeholder="37099"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Code (6 chiffres)</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      className="tool-input"
+                      value={netCode}
+                      onChange={(event) => setNetCode(event.target.value)}
+                      placeholder="123456"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  className="tool-btn"
+                  disabled={netBusy !== null}
+                  onClick={() => void pairNetworkDevice()}
+                >
+                  {netBusy === "pair" ? "Appairage…" : "Appairer"}
+                </button>
+              </div>
+
+              <div className="mdns-block">
+                <div className="mdns-head">
+                  <span className="pair-title">Services détectés (mDNS)</span>
+                  <button
+                    type="button"
+                    className="text-btn"
+                    disabled={mdnsLoading}
+                    onClick={() => void discoverMdns()}
+                  >
+                    {mdnsLoading ? "Recherche…" : "Actualiser"}
+                  </button>
+                </div>
+                {mdnsError && <p className="note err">{mdnsError}</p>}
+                {mdnsServices.filter(
+                  (service) => service.service === "_adb-tls-connect._tcp",
+                ).length === 0 ? (
+                  <p className="muted mdns-empty">
+                    Aucun service de débogage sans fil détecté.
+                  </p>
+                ) : (
+                  <ul className="mdns-list">
+                    {mdnsServices
+                      .filter((service) => service.service === "_adb-tls-connect._tcp")
+                      .map((service) => (
+                        <li key={`${service.name}-${service.address}`} className="mdns-row">
+                          <span className="mdns-address">{service.address}</span>
+                          <button
+                            type="button"
+                            className="mini-btn"
+                            disabled={netBusy !== null}
+                            onClick={() => void connectNetworkDevice(service.address)}
+                          >
+                            Connecter
+                          </button>
+                        </li>
+                      ))}
+                  </ul>
+                )}
+              </div>
+
+              {netMessage && (
+                <p className={`note ${netMessage.ok ? "ok" : "err"}`}>
+                  {netMessage.text}
+                </p>
+              )}
+            </div>
+          )}
+          {!networkOpen && netMessage && (
+            <p className={`note ${netMessage.ok ? "ok" : "err"}`}>{netMessage.text}</p>
+          )}
+        </div>
       </section>
 
       <section className="panel" aria-labelledby="workspace-heading">
@@ -911,6 +1251,21 @@ export default function App() {
           <span className="switch-thumb" />
         </span>
         <span className="switch-label">Connexion automatique dès qu'un appareil est détecté</span>
+      </label>
+
+      <label className="switch">
+        <input
+          type="checkbox"
+          checked={status?.mirrorReverse ?? true}
+          disabled={!status}
+          onChange={(event) => void toggleMirrorReverse(event.target.checked)}
+        />
+        <span className="switch-track" aria-hidden="true">
+          <span className="switch-thumb" />
+        </span>
+        <span className="switch-label">
+          Miroiter les redirections adb reverse vers le workspace
+        </span>
       </label>
 
       <button
@@ -1120,6 +1475,17 @@ export default function App() {
           )
         )}
       </section>
+      </div>
+
+      <div
+        className="tab-panel"
+        id="panel-tools"
+        role="tabpanel"
+        aria-labelledby="tab-tools"
+        hidden={tab !== "tools"}
+      >
+        <ToolsPanel serial={status?.serial ?? null} connected={connected} />
+      </div>
 
       <footer className="foot">
         <span>Pont ADB local → workspace Coder</span>

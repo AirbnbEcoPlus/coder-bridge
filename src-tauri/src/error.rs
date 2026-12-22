@@ -57,6 +57,9 @@ pub enum BridgeError {
     #[error("une autre opération est en cours, réessaie dans un instant")]
     Busy,
 
+    #[error("appareil réseau invalide : {0}")]
+    InvalidNetworkDevice(String),
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
@@ -85,6 +88,7 @@ impl BridgeError {
             BridgeError::AlreadyConnected(_) => "already-connected",
             BridgeError::NotConnected => "not-connected",
             BridgeError::Busy => "busy",
+            BridgeError::InvalidNetworkDevice(_) => "invalid-network-device",
             BridgeError::Io(_) => "io",
             BridgeError::Json(_) => "json",
         }

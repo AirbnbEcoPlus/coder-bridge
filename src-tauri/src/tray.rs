@@ -92,6 +92,9 @@ fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
             if let Some(manager) = app.try_state::<Arc<BridgeManager>>() {
                 manager.shutdown();
             }
+            if let Some(tools) = app.try_state::<Arc<crate::tools::ToolManager>>() {
+                tools.shutdown();
+            }
             app.exit(0);
         }
         "connect" | "disconnect" => {

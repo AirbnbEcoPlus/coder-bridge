@@ -72,6 +72,24 @@ pub struct LogLine {
     pub ts: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MirrorDirection {
+    Forward,
+    Reverse,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortMirrorInfo {
+    pub direction: MirrorDirection,
+    /// Forward: host port mirrored into the workspace.
+    /// Reverse: host loopback port reached by the device.
+    pub port: u16,
+    /// Reverse only: device-side listening port.
+    pub device_port: Option<u16>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeStatus {
@@ -81,11 +99,14 @@ pub struct BridgeStatus {
     pub workspace: Option<String>,
     pub remote_port: Option<u16>,
     pub auto_connect: bool,
+    pub mirror_reverse: bool,
     pub last_serial: Option<String>,
     pub last_workspace: Option<String>,
     pub error: Option<ErrorPayload>,
     /// Milliseconds since the Unix epoch when the bridge became ready, `None` otherwise.
     pub connected_since: Option<u64>,
+    /// Active adb forward/reverse mirrors for this session.
+    pub mirrors: Vec<PortMirrorInfo>,
 }
 
 impl BridgeStatus {
@@ -97,10 +118,12 @@ impl BridgeStatus {
             workspace: None,
             remote_port: None,
             auto_connect: settings.auto_connect,
+            mirror_reverse: settings.mirror_reverse,
             last_serial: settings.last_serial.clone(),
             last_workspace: settings.last_workspace.clone(),
             error: None,
             connected_since: None,
+            mirrors: Vec::new(),
         }
     }
 }
@@ -287,6 +310,53 @@ impl BridgeManager {
         Ok(())
     }
 
+    pub async fn set_mirror_reverse(&self, enabled: bool) -> Result<(), BridgeError> {
+        let mut settings = self.settings.lock().await;
+        settings.mirror_reverse = enabled;
+        settings.save(&self.app);
+        drop(settings);
+
+        self.mutate(|status| status.mirror_reverse = enabled).await;
+        Ok(())
+    }
+
+    pub async fn mirror_reverse_enabled(&self) -> bool {
+        self.settings.lock().await.mirror_reverse
+    }
+
+    pub async fn network_devices(&self) -> Vec<String> {
+        self.settings.lock().await.network_devices.clone()
+    }
+
+    /// Remember a network device (`host:port`) in the persisted settings.
+    pub async fn remember_network_device(&self, serial: &str) -> Result<(), BridgeError> {
+        let mut settings = self.settings.lock().await;
+        if !settings.network_devices.iter().any(|known| known == serial) {
+            settings.network_devices.push(serial.to_string());
+            settings.save(&self.app);
+        }
+        Ok(())
+    }
+
+    /// Disconnect and forget a network device.
+    pub async fn forget_network_device(&self, serial: &str) -> Result<(), BridgeError> {
+        let _ = adb_local::disconnect_network(serial).await;
+        let mut settings = self.settings.lock().await;
+        settings.network_devices.retain(|known| known != serial);
+        settings.save(&self.app);
+        drop(settings);
+        self.log(
+            LogLevel::Info,
+            "adb",
+            format!("appareil réseau {serial} oublié"),
+        );
+        Ok(())
+    }
+
+    async fn set_mirrors(&self, mirrors: Vec<PortMirrorInfo>) {
+        self.mutate(|status| status.mirrors = mirrors).await;
+    }
+
     /// Full pipeline: local device → workspace preflight → reverse SSH tunnel → readiness.
     pub async fn connect(
         self: &Arc<Self>,
@@ -326,7 +396,24 @@ impl BridgeManager {
     ) -> Result<(), BridgeError> {
         adb_local::ensure_server().await?;
 
-        let device = adb_local::find_device(serial).await?;
+        let known_networks = self.network_devices().await;
+        if known_networks.iter().any(|known| known == serial) {
+            // Network devices lose their TCP connection across adb restarts or
+            // Wi-Fi hiccups: retry `adb connect` before declaring them offline.
+            let needs_connect = match adb_local::find_device(serial, &known_networks).await {
+                Ok(device) => !matches!(device.state.as_str(), "device" | "unauthorized"),
+                Err(_) => true,
+            };
+            if needs_connect && matches!(adb_local::connect_network(serial).await, Ok(true)) {
+                self.log(
+                    LogLevel::Info,
+                    "adb",
+                    format!("reconnexion réseau de {serial} réussie"),
+                );
+            }
+        }
+
+        let device = adb_local::find_device(serial, &known_networks).await?;
         match device.state.as_str() {
             "device" => {}
             "unauthorized" => {
@@ -527,6 +614,7 @@ impl BridgeManager {
             status.remote_port = None;
             status.error = None;
             status.connected_since = None;
+            status.mirrors = Vec::new();
         })
         .await;
     }
@@ -535,12 +623,13 @@ impl BridgeManager {
     pub async fn tick(self: &Arc<Self>) {
         let status = self.snapshot().await;
         let active = self.session.lock().await.is_some();
+        let known_networks = self.network_devices().await;
 
         if active {
             let Some(serial) = status.serial.clone() else {
                 return;
             };
-            match adb_local::find_device(&serial).await {
+            match adb_local::find_device(&serial, &known_networks).await {
                 Ok(device) if device.is_ready() => {}
                 Ok(device) => self.log(
                     LogLevel::Warn,
@@ -577,7 +666,7 @@ impl BridgeManager {
             return;
         }
 
-        match adb_local::find_device(&serial).await {
+        match adb_local::find_device(&serial, &known_networks).await {
             Ok(device) if device.is_ready() => {
                 self.mark_auto_attempt(&serial, &workspace);
                 self.log(
@@ -663,6 +752,7 @@ async fn wait_state(mut rx: watch::Receiver<SessionState>) -> Result<SessionStat
 struct PortMirror {
     child: Child,
     pid: u32,
+    device_port: Option<u16>,
 }
 
 async fn supervise(
@@ -693,6 +783,8 @@ async fn supervise(
     mirror_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut mirrors: HashMap<u16, PortMirror> = HashMap::new();
     let mut mirror_retry_at: HashMap<u16, Instant> = HashMap::new();
+    let mut reverse_mirrors: HashMap<u16, PortMirror> = HashMap::new();
+    let mut reverse_retry_at: HashMap<u16, Instant> = HashMap::new();
 
     loop {
         tokio::select! {
@@ -700,6 +792,7 @@ async fn supervise(
 
             _ = &mut cancel => {
                 stop_all_mirrors(&mut mirrors).await;
+                stop_all_mirrors(&mut reverse_mirrors).await;
                 terminate(&mut child, pid).await;
                 break;
             }
@@ -708,6 +801,8 @@ async fn supervise(
                 match child.try_wait() {
                     Ok(Some(status)) => {
                         stop_all_mirrors(&mut mirrors).await;
+                        stop_all_mirrors(&mut reverse_mirrors).await;
+                        mgr.set_mirrors(Vec::new()).await;
                         let code = status
                             .code()
                             .map(|value| value.to_string())
@@ -726,6 +821,8 @@ async fn supervise(
                     Ok(None) => {}
                     Err(err) => {
                         stop_all_mirrors(&mut mirrors).await;
+                        stop_all_mirrors(&mut reverse_mirrors).await;
+                        mgr.set_mirrors(Vec::new()).await;
                         mgr.log(LogLevel::Error, "ssh", format!("attente du processus : {err}"));
                         break;
                     }
@@ -739,6 +836,8 @@ async fn supervise(
                     &serial,
                     &mut mirrors,
                     &mut mirror_retry_at,
+                    &mut reverse_mirrors,
+                    &mut reverse_retry_at,
                 )
                 .await;
             }
@@ -775,12 +874,98 @@ async fn sync_mirrors(
     mgr: &Arc<BridgeManager>,
     workspace: &str,
     serial: &str,
+    forward_mirrors: &mut HashMap<u16, PortMirror>,
+    forward_retry: &mut HashMap<u16, Instant>,
+    reverse_mirrors: &mut HashMap<u16, PortMirror>,
+    reverse_retry: &mut HashMap<u16, Instant>,
+) {
+    if let Ok(ports) = adb_local::forwarded_ports(serial).await {
+        let wanted: Vec<(u16, Option<u16>)> = ports.into_iter().map(|port| (port, None)).collect();
+        sync_mirror_set(
+            mgr,
+            workspace,
+            MirrorDirection::Forward,
+            &wanted,
+            forward_mirrors,
+            forward_retry,
+            coder_cli::spawn_port_mirror,
+        )
+        .await;
+    }
+
+    if mgr.mirror_reverse_enabled().await {
+        if let Ok(rules) = adb_local::reversed_rules(serial).await {
+            let mut wanted: Vec<(u16, Option<u16>)> = Vec::new();
+            for rule in rules {
+                // A forward mirror already exposes the workspace on this port;
+                // a reverse mirror on the same port would create a loop.
+                if forward_mirrors.contains_key(&rule.host_port) {
+                    continue;
+                }
+                if wanted.iter().any(|(port, _)| *port == rule.host_port) {
+                    continue;
+                }
+                wanted.push((rule.host_port, Some(rule.device_port)));
+            }
+            sync_mirror_set(
+                mgr,
+                workspace,
+                MirrorDirection::Reverse,
+                &wanted,
+                reverse_mirrors,
+                reverse_retry,
+                coder_cli::spawn_reverse_mirror,
+            )
+            .await;
+        }
+    } else {
+        sync_mirror_set(
+            mgr,
+            workspace,
+            MirrorDirection::Reverse,
+            &[],
+            reverse_mirrors,
+            reverse_retry,
+            coder_cli::spawn_reverse_mirror,
+        )
+        .await;
+    }
+
+    let mut infos: Vec<PortMirrorInfo> = Vec::new();
+    let mut forward_ports: Vec<u16> = forward_mirrors.keys().copied().collect();
+    forward_ports.sort_unstable();
+    for port in forward_ports {
+        infos.push(PortMirrorInfo {
+            direction: MirrorDirection::Forward,
+            port,
+            device_port: None,
+        });
+    }
+    let mut reverse_ports: Vec<(u16, Option<u16>)> = reverse_mirrors
+        .iter()
+        .map(|(port, mirror)| (*port, mirror.device_port))
+        .collect();
+    reverse_ports.sort_unstable_by_key(|(port, _)| *port);
+    for (port, device_port) in reverse_ports {
+        infos.push(PortMirrorInfo {
+            direction: MirrorDirection::Reverse,
+            port,
+            device_port,
+        });
+    }
+    mgr.set_mirrors(infos).await;
+}
+
+async fn sync_mirror_set(
+    mgr: &Arc<BridgeManager>,
+    workspace: &str,
+    direction: MirrorDirection,
+    wanted: &[(u16, Option<u16>)],
     mirrors: &mut HashMap<u16, PortMirror>,
     retry_at: &mut HashMap<u16, Instant>,
+    spawn: fn(&str, u16) -> Result<Child, BridgeError>,
 ) {
-    let Ok(ports) = adb_local::forwarded_ports(serial).await else {
-        return;
-    };
+    let ports: Vec<u16> = wanted.iter().map(|(port, _)| *port).collect();
 
     let removed: Vec<u16> = mirrors
         .keys()
@@ -793,7 +978,7 @@ async fn sync_mirrors(
             mgr.log(
                 LogLevel::Info,
                 "miroir",
-                format!("redirection adb tcp:{port} retirée"),
+                mirror_removed_message(direction, port),
             );
         }
     }
@@ -819,7 +1004,7 @@ async fn sync_mirrors(
         );
     }
 
-    for port in ports {
+    for &(port, device_port) in wanted {
         if mirrors.contains_key(&port) {
             continue;
         }
@@ -829,7 +1014,7 @@ async fn sync_mirrors(
         {
             continue;
         }
-        match coder_cli::spawn_port_mirror(workspace, port) {
+        match spawn(workspace, port) {
             Ok(mut mirror) => {
                 let pid = mirror.id().unwrap_or_default();
                 if let Some(stdout) = mirror.stdout.take() {
@@ -838,12 +1023,19 @@ async fn sync_mirrors(
                 if let Some(stderr) = mirror.stderr.take() {
                     tokio::spawn(forward_mirror_logs(stderr, mgr.clone()));
                 }
-                mirrors.insert(port, PortMirror { child: mirror, pid });
+                mirrors.insert(
+                    port,
+                    PortMirror {
+                        child: mirror,
+                        pid,
+                        device_port,
+                    },
+                );
                 retry_at.remove(&port);
                 mgr.log(
                     LogLevel::Info,
                     "miroir",
-                    format!("redirection adb tcp:{port} → accessible dans le workspace"),
+                    mirror_active_message(direction, port, device_port),
                 );
             }
             Err(err) => {
@@ -855,6 +1047,29 @@ async fn sync_mirrors(
                 );
             }
         }
+    }
+}
+
+fn mirror_active_message(
+    direction: MirrorDirection,
+    port: u16,
+    device_port: Option<u16>,
+) -> String {
+    match direction {
+        MirrorDirection::Forward => {
+            format!("redirection adb tcp:{port} → accessible dans le workspace")
+        }
+        MirrorDirection::Reverse => format!(
+            "redirection inverse (appareil tcp:{}) → service du workspace sur tcp:{port}",
+            device_port.unwrap_or(port)
+        ),
+    }
+}
+
+fn mirror_removed_message(direction: MirrorDirection, port: u16) -> String {
+    match direction {
+        MirrorDirection::Forward => format!("redirection adb tcp:{port} retirée"),
+        MirrorDirection::Reverse => format!("redirection inverse tcp:{port} retirée"),
     }
 }
 

@@ -7,6 +7,7 @@ mod manager;
 mod monitor;
 mod paths;
 mod settings;
+mod tools;
 mod tray;
 mod waydroid;
 
@@ -14,6 +15,7 @@ use std::sync::Arc;
 
 use manager::BridgeManager;
 use tauri::{Manager, RunEvent, WindowEvent};
+use tools::ToolManager;
 
 pub fn run() {
     tauri::Builder::default()
@@ -24,6 +26,8 @@ pub fn run() {
         .setup(|app| {
             let manager = Arc::new(BridgeManager::new(app.handle().clone()));
             app.manage(manager.clone());
+            let tools = Arc::new(ToolManager::new(app.handle().clone()));
+            app.manage(tools);
 
             // A missing tray host must not prevent the bridge from working.
             if let Err(err) = tray::build(app.handle(), manager.clone()) {
@@ -57,7 +61,22 @@ pub fn run() {
             commands::connect_bridge,
             commands::disconnect_bridge,
             commands::set_auto_connect,
+            commands::set_mirror_reverse,
+            commands::pair_network_device,
+            commands::connect_network_device,
+            commands::forget_network_device,
+            commands::discover_network_devices,
             commands::show_window,
+            tools::start_logcat,
+            tools::stop_logcat,
+            tools::clear_logcat,
+            tools::get_logcat,
+            tools::get_tool_state,
+            tools::take_screenshot_command,
+            tools::run_shell_command_command,
+            tools::install_apk_command,
+            tools::start_scrcpy,
+            tools::stop_scrcpy,
         ])
         .build(tauri::generate_context!())
         .expect("échec au démarrage de Coder Bridge")
