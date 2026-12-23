@@ -71,9 +71,7 @@ Ajoutez l'`idVendor` de votre appareil (`lsusb`) si nécessaire, puis débranche
 
 ## Installation
 
-### Paquets préconstruits
-
-Chaque tag `v*` déclenche le workflow `.github/workflows/release.yml`, qui construit et publie une release GitHub dans trois formats : Debian/Ubuntu, RPM et AppImage.
+Des paquets sont publiés à chaque release dans trois formats : Debian/Ubuntu (`.deb`), Fedora/openSUSE (`.rpm`) et AppImage.
 
 ```bash
 # Debian / Ubuntu
@@ -90,30 +88,6 @@ sudo zypper install ./coder-bridge-*.x86_64.rpm
 chmod +x coder-bridge_*_amd64.AppImage
 ./coder-bridge_*_amd64.AppImage
 ```
-
-Le RPM déclare ses dépendances par sonames (`libwebkit2gtk-4.1.so.0`, `libgtk-3.so.0`, `libayatana-appindicator3.so.1`) plutôt que par noms de paquets Fedora : `zypper` identifie ainsi précisément le paquet manquant, et l'installation fonctionne sur openSUSE comme sur Fedora.
-
-L'AppImage embarque WebKitGTK 4.1, GTK 3 et libayatana-appindicator ; elle ne dépend que de la glibc. Les binaires sont construits sur Ubuntu 22.04 et nécessitent **glibc ≥ 2.35** (`ldd --version`). L'AppImage requiert `libfuse2` ; à défaut, utilisez `--appimage-extract-and-run`. Sur une distribution plus ancienne, compilez depuis les sources.
-
-Chaque release fournit un fichier `SHA256SUMS` pour vérifier l'intégrité des paquets.
-
-### Depuis les sources
-
-```bash
-npm install
-npm run tauri build
-```
-
-Les paquets sont générés dans `src-tauri/target/release/bundle/` (`deb`, `rpm`, `appimage`).
-
-### Publier une release
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-Le workflow Release construit les trois formats et publie la release. Un tag contenant un `-` produit une *prerelease*. Le lancement peut aussi être déclenché manuellement depuis l'onglet Actions → Release → Run workflow, avec une version facultative (par défaut, la valeur de `src-tauri/tauri.conf.json`).
 
 ## Utilisation
 
@@ -146,14 +120,6 @@ Dans le workspace, `adb devices` doit lister le serial. Si le port 5037 est occu
 | scrcpy introuvable dans Outils | Binaire absent localement | Installer `scrcpy` sur le poste (paquet `scrcpy`) |
 
 Les avertissements `version mismatch` du CLI `coder` sont sans effet sur le pont : seul le flux SSH est utilisé.
-
-## Limites connues
-
-- Le tunnel expose l'intégralité du serveur adb local : tous les appareils USB, Waydroid et réseau connectés apparaissent dans le workspace, sans filtrage par serveur adb. Seuls les appareils réseau explicitement ajoutés sont listés dans l'application ; les autres émulateurs et transports TCP restent filtrés.
-- Un miroir `adb reverse` achemine le téléphone vers le service du workspace sur le même port. Si le service visé tourne localement, désactivez le miroir reverse (le tunnel `ssh -L` échoue de toute façon lorsque le port local est déjà occupé).
-- Les versions de protocole adb locale et distante doivent être identiques ; sinon, le client distant arrête le serveur trouvé sur le tunnel.
-- Le shell distant doit fournir `bash` et `adb`.
-- Application Linux uniquement (le joint de processus et les chemins de paquets sont spécifiques à Linux).
 
 ## Développement
 
