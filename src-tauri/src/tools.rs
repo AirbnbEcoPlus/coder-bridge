@@ -11,7 +11,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, Mutex};
 
-use crate::manager::kill_group;
+use crate::process::{configure_command, kill_group, own_process_group, SIGKILL, SIGTERM};
 
 pub const EVENT_LOGCAT: &str = "logcat-lines";
 pub const EVENT_SCRCPY: &str = "scrcpy-state";
@@ -114,7 +114,7 @@ impl ToolManager {
         cmd.args(["logcat", "-v", "threadtime"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        cmd.process_group(0);
+        own_process_group(&mut cmd);
         let mut child = cmd.spawn().map_err(|err| spawn_error("adb", err))?;
         let pid = child.id().unwrap_or_default();
 
@@ -155,14 +155,14 @@ impl ToolManager {
         self.logcat_pid.store(0, Ordering::SeqCst);
         if let Some(mut session) = session {
             if session.pid > 0 {
-                kill_group(session.pid, libc::SIGTERM);
+                kill_group(session.pid, SIGTERM);
             }
             if tokio::time::timeout(LOGCAT_SPAWN_TIMEOUT, session.child.wait())
                 .await
                 .is_err()
             {
                 if session.pid > 0 {
-                    kill_group(session.pid, libc::SIGKILL);
+                    kill_group(session.pid, SIGKILL);
                 }
                 let _ = session.child.kill().await;
                 let _ = session.child.wait().await;
@@ -182,11 +182,16 @@ impl ToolManager {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        cmd.process_group(0);
+        configure_command(&mut cmd);
+        own_process_group(&mut cmd);
 
         let mut child = cmd.spawn().map_err(|err| {
             if err.kind() == std::io::ErrorKind::NotFound {
-                "scrcpy est introuvable dans le PATH : installe-le (paquet `scrcpy`)".to_string()
+                if cfg!(target_os = "windows") {
+                    "scrcpy est introuvable dans le PATH : installe-le (`winget install Genymobile.scrcpy` ou `scoop install scrcpy`)".to_string()
+                } else {
+                    "scrcpy est introuvable dans le PATH : installe-le (paquet `scrcpy`)".to_string()
+                }
             } else {
                 format!("impossible de lancer scrcpy : {err}")
             }
@@ -236,7 +241,7 @@ impl ToolManager {
             .and_then(|mut guard| guard.take());
         if let Some(pid) = pid {
             if pid > 0 {
-                kill_group(pid, libc::SIGTERM);
+                kill_group(pid, SIGTERM);
             }
             self.scrcpy_active.store(false, Ordering::SeqCst);
             let _ = self.app.emit(EVENT_SCRCPY, false);
@@ -253,7 +258,7 @@ impl ToolManager {
         let pid = self.logcat_pid.swap(0, Ordering::SeqCst);
         self.logcat_active.store(false, Ordering::SeqCst);
         if pid > 0 {
-            kill_group(pid, libc::SIGTERM);
+            kill_group(pid, SIGTERM);
         }
         self.stop_scrcpy_sync();
     }
@@ -350,13 +355,17 @@ fn adb_command(serial: &str) -> Command {
         .env("PATH", crate::paths::search_path())
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    configure_command(&mut cmd);
     cmd
 }
 
 fn spawn_error(program: &str, err: std::io::Error) -> String {
     if err.kind() == std::io::ErrorKind::NotFound {
         if program == "adb" {
-            "`adb` est introuvable dans le PATH".to_string()
+            format!(
+                "`adb` est introuvable dans le PATH : {}",
+                crate::error::adb_install_short()
+            )
         } else {
             format!("`{program}` est introuvable dans le PATH")
         }

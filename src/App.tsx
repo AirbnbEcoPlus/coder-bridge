@@ -910,8 +910,8 @@ export default function App() {
           <div className="empty-state">
             <strong>Aucun appareil détecté.</strong>
             <span>
-              Branche un téléphone en USB, démarre Waydroid (waydroid session start) ou ajoute
-              un appareil réseau.
+              Branche un téléphone en USB ou ajoute un appareil réseau (Waydroid est détecté
+              automatiquement sous Linux).
             </span>
           </div>
         ) : (

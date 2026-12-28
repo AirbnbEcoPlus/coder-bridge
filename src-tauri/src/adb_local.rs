@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::error::BridgeError;
+use crate::process::configure_command;
 
 const ADB_TIMEOUT: Duration = Duration::from_secs(20);
 /// Pairing to a local Waydroid bridge must fail fast when the container boots.
@@ -83,7 +84,7 @@ pub fn is_tcp_serial(serial: &str) -> bool {
 fn map_spawn(err: std::io::Error, program: &str) -> BridgeError {
     if err.kind() == std::io::ErrorKind::NotFound {
         if program == "adb" {
-            BridgeError::AdbMissing
+            BridgeError::AdbMissing(crate::error::adb_install_short().to_string())
         } else {
             BridgeError::CoderMissing
         }
@@ -101,6 +102,7 @@ async fn run_adb_with_timeout(
         .env("PATH", crate::paths::search_path())
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    configure_command(&mut cmd);
 
     match tokio::time::timeout(timeout, cmd.output()).await {
         Ok(Ok(output)) => Ok(output),
@@ -206,6 +208,7 @@ fn is_waydroid_serial(
         || product.is_some_and(|value| value.to_ascii_lowercase().contains("waydroid"))
 }
 
+#[cfg(target_os = "linux")]
 fn waydroid_device(serial: &str) -> AndroidDevice {
     AndroidDevice {
         serial: serial.to_string(),
@@ -226,8 +229,8 @@ fn kind_rank(kind: DeviceKind) -> u8 {
     }
 }
 
-/// Available devices: physical USB devices, Waydroid and user-added network
-/// devices.
+/// Available devices: physical USB devices, Waydroid (Linux only) and
+/// user-added network devices.
 ///
 /// Other emulators and arbitrary TCP transports stay filtered out. When
 /// Waydroid runs, its `adb connect` is issued automatically so no USB device
@@ -235,27 +238,35 @@ fn kind_rank(kind: DeviceKind) -> u8 {
 pub async fn list_available_devices(
     network_devices: &[String],
 ) -> Result<Vec<AndroidDevice>, BridgeError> {
-    let waydroid = crate::waydroid::detect().await;
-    let target = waydroid.as_ref().map(|item| item.serial.as_str());
-    let mut devices = parse_devices_with_context(&devices_stdout().await?, target, network_devices);
+    #[cfg(target_os = "linux")]
+    let devices = {
+        let waydroid = crate::waydroid::detect().await;
+        let target = waydroid.as_ref().map(|item| item.serial.as_str());
+        let mut devices =
+            parse_devices_with_context(&devices_stdout().await?, target, network_devices);
 
-    if let Some(waydroid) = &waydroid {
-        let needs_connect = devices
-            .iter()
-            .find(|device| device.serial == waydroid.serial)
-            .map(|device| !matches!(device.state.as_str(), "device" | "unauthorized"))
-            .unwrap_or(true);
-
-        if needs_connect && matches!(connect_network(&waydroid.serial).await, Ok(true)) {
-            devices = parse_devices_with_context(&devices_stdout().await?, target, network_devices);
-            if !devices
+        if let Some(waydroid) = &waydroid {
+            let needs_connect = devices
                 .iter()
-                .any(|device| device.serial == waydroid.serial)
-            {
-                devices.push(waydroid_device(&waydroid.serial));
+                .find(|device| device.serial == waydroid.serial)
+                .map(|device| !matches!(device.state.as_str(), "device" | "unauthorized"))
+                .unwrap_or(true);
+
+            if needs_connect && matches!(connect_network(&waydroid.serial).await, Ok(true)) {
+                devices =
+                    parse_devices_with_context(&devices_stdout().await?, target, network_devices);
+                if !devices
+                    .iter()
+                    .any(|device| device.serial == waydroid.serial)
+                {
+                    devices.push(waydroid_device(&waydroid.serial));
+                }
             }
         }
-    }
+        devices
+    };
+    #[cfg(not(target_os = "linux"))]
+    let devices = parse_devices_with_context(&devices_stdout().await?, None, network_devices);
 
     let mut available: Vec<AndroidDevice> = devices
         .into_iter()
@@ -578,12 +589,14 @@ fn parse_devices_with_context(
             }
         }
 
-        let kind = if is_waydroid_serial(
-            serial,
-            model.as_deref(),
-            product.as_deref(),
-            waydroid_serial,
-        ) {
+        let is_waydroid = cfg!(target_os = "linux")
+            && is_waydroid_serial(
+                serial,
+                model.as_deref(),
+                product.as_deref(),
+                waydroid_serial,
+            );
+        let kind = if is_waydroid {
             DeviceKind::Waydroid
         } else if is_tcp_serial(serial) {
             if network_serials.iter().any(|known| known == serial) {
@@ -638,14 +651,20 @@ R58M12345AB            unauthorized usb:2-1 transport_id:3
         assert_eq!(devices[3].kind, DeviceKind::Usb);
         assert_eq!(devices[3].state, "unauthorized");
 
-        let waydroid = &devices[4];
-        assert_eq!(waydroid.serial, "192.168.240.112:5555");
-        assert_eq!(waydroid.kind, DeviceKind::Waydroid);
-        assert_eq!(waydroid.model.as_deref(), Some("WayDroid"));
-        assert_eq!(waydroid.transport_label(), "Waydroid");
-        assert_eq!(waydroid.usb_port, None);
+        #[cfg(target_os = "linux")]
+        {
+            let waydroid = &devices[4];
+            assert_eq!(waydroid.serial, "192.168.240.112:5555");
+            assert_eq!(waydroid.kind, DeviceKind::Waydroid);
+            assert_eq!(waydroid.model.as_deref(), Some("WayDroid"));
+            assert_eq!(waydroid.transport_label(), "Waydroid");
+            assert_eq!(waydroid.usb_port, None);
+        }
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(devices[4].kind, DeviceKind::Other);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn recognizes_offline_waydroid_from_detected_serial() {
         let raw = "List of devices attached\n192.168.240.42:5555\toffline\n";

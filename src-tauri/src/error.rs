@@ -3,11 +3,29 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// Short installation instruction shown in the `adb` missing error itself.
+pub fn adb_install_short() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "installe Android platform-tools (`winget install Google.PlatformTools`) ou ajoute-le au PATH"
+    } else {
+        "installe le paquet `android-tools-adb`"
+    }
+}
+
+/// Longer OS-appropriate advice for the environment hint under the error.
+pub fn adb_install_hint() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "Windows : `winget install Google.PlatformTools` (ou ajoute platform-tools au PATH). Installe le pilote USB Android si le téléphone n'est pas reconnu."
+    } else {
+        "Debian/Ubuntu : `sudo apt install android-tools-adb`. Pense aussi aux règles udev dans /etc/udev/rules.d/51-android.rules."
+    }
+}
+
 /// All the ways the bridge can fail, with a stable code and a user-facing hint.
 #[derive(Debug, Error)]
 pub enum BridgeError {
-    #[error("`adb` est introuvable dans le PATH : installe le paquet `android-tools-adb`")]
-    AdbMissing,
+    #[error("`adb` est introuvable dans le PATH : {0}")]
+    AdbMissing(String),
 
     #[error("le CLI `coder` est introuvable dans le PATH")]
     CoderMissing,
@@ -15,7 +33,7 @@ pub enum BridgeError {
     #[error("le CLI `coder` n'est pas connecté : lance `coder login <url>`")]
     CoderNotLoggedIn,
 
-    #[error("aucun appareil Android (USB ou Waydroid) n'est détecté")]
+    #[error("aucun appareil Android n'est détecté")]
     NoDevice,
 
     #[error("appareil « {serial} » non autorisé : accepte la demande « Autoriser le débogage » sur son écran")]
@@ -71,7 +89,7 @@ impl BridgeError {
     /// Stable machine-readable code, used by the frontend to pick an icon or a shortcut.
     pub fn code(&self) -> &'static str {
         match self {
-            BridgeError::AdbMissing => "adb-missing",
+            BridgeError::AdbMissing(_) => "adb-missing",
             BridgeError::CoderMissing => "coder-missing",
             BridgeError::CoderNotLoggedIn => "coder-not-logged-in",
             BridgeError::NoDevice => "no-device",
@@ -97,25 +115,33 @@ impl BridgeError {
     /// Actionable advice shown under the error message.
     pub fn hint(&self) -> Option<&'static str> {
         match self {
-            BridgeError::AdbMissing => Some(
-                "Debian/Ubuntu : `sudo apt install android-tools-adb`. Pense aussi aux règles udev dans /etc/udev/rules.d/51-android.rules.",
-            ),
+            BridgeError::AdbMissing(_) => Some(adb_install_hint()),
             BridgeError::CoderMissing => Some(
                 "Installe le CLI Coder (https://coder.com/docs/install) puis lance `coder login`.",
             ),
             BridgeError::CoderNotLoggedIn => Some(
                 "Dans un terminal : `coder login https://ton-instance-coder`, puis `coder whoami` pour vérifier.",
             ),
-            BridgeError::NoDevice => Some(
-                "Branche un téléphone (débogage USB activé) ou démarre Waydroid (`waydroid session start`).",
-            ),
-            BridgeError::Unauthorized { .. } => Some(
-                "Déverrouille le téléphone, débranche/rebranche le câble et accepte « Autoriser le débogage USB » (coche « Toujours autoriser »). Pour Waydroid, vérifie que la session est prête.",
-            ),
-            BridgeError::DeviceNotReady { .. } => Some(
-                "Sur Linux, l'erreur `no permissions` vient presque toujours des règles udev (vendor id du téléphone). Pour Waydroid, attends la fin du démarrage ou vérifie `adb connect <IP>:5555`.",
-            ),
-            BridgeError::DeviceGone { .. } => Some("Rebranche le câble ou relance Waydroid : le pont a été fermé pour éviter un tunnel fantôme."),
+            BridgeError::NoDevice => Some(if cfg!(target_os = "windows") {
+                "Branche un téléphone (débogage USB activé) ou ajoute un appareil réseau en débogage sans fil."
+            } else {
+                "Branche un téléphone (débogage USB activé) ou démarre Waydroid (`waydroid session start`)."
+            }),
+            BridgeError::Unauthorized { .. } => Some(if cfg!(target_os = "windows") {
+                "Déverrouille le téléphone, débranche/rebranche le câble et accepte « Autoriser le débogage USB » (coche « Toujours autoriser »)."
+            } else {
+                "Déverrouille le téléphone, débranche/rebranche le câble et accepte « Autoriser le débogage USB » (coche « Toujours autoriser »). Pour Waydroid, vérifie que la session est prête."
+            }),
+            BridgeError::DeviceNotReady { .. } => Some(if cfg!(target_os = "windows") {
+                "Vérifie le débogage USB, le pilote USB Android (Google USB Driver) et l'autorisation sur le téléphone."
+            } else {
+                "Sur Linux, l'erreur `no permissions` vient presque toujours des règles udev (vendor id du téléphone). Pour Waydroid, attends la fin du démarrage ou vérifie `adb connect <IP>:5555`."
+            }),
+            BridgeError::DeviceGone { .. } => Some(if cfg!(target_os = "windows") {
+                "Rebranche le câble : le pont a été fermé pour éviter un tunnel fantôme."
+            } else {
+                "Rebranche le câble ou relance Waydroid : le pont a été fermé pour éviter un tunnel fantôme."
+            }),
             BridgeError::WorkspaceNotRunning { .. } => Some("Démarre le workspace depuis le dashboard Coder, puis réessaie."),
             BridgeError::RemoteAdbMissing => Some(
                 "Dans le workspace : `sudo apt install android-tools-adb` (ou l'équivalent de ta distribution).",

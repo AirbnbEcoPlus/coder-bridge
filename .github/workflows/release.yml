@@ -17,10 +17,73 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  RELEASE_BODY: |
+    Pont ADB entre un appareil Android local (USB, réseau, ou Waydroid sous Linux) et un workspace Coder.
+
+    ## Dépendances
+
+    - `adb` (Android platform-tools)
+    - CLI `coder` connecté (`coder login`)
+
+    ## Linux (Debian / Ubuntu / Fedora / openSUSE / AppImage)
+
+    - `adb` : `android-tools-adb` (Debian/Ubuntu) ou `android-tools` (Fedora/openSUSE)
+    - WebKitGTK 4.1 et GTK 3 (fournis par le système, déjà embarqués dans l'AppImage)
+    - Waydroid est disponible uniquement sous Linux (détection automatique)
+
+    ```bash
+    # Debian / Ubuntu
+    sudo apt install ./coder-bridge_*_amd64.deb
+
+    # Fedora
+    sudo dnf install ./coder-bridge-*.x86_64.rpm
+
+    # openSUSE (Tumbleweed / Leap)
+    sudo zypper install libwebkit2gtk-4_1-0 libgtk-3-0 libayatana-appindicator3-1 android-tools
+    sudo zypper install ./coder-bridge-*.x86_64.rpm
+
+    # AppImage (toutes distributions)
+    chmod +x coder-bridge_*_amd64.AppImage
+    ./coder-bridge_*_amd64.AppImage
+    ```
+
+    Le RPM déclare ses dépendances par sonames (`libwebkit2gtk-4.1.so.0`,
+    `libgtk-3.so.0`, `libayatana-appindicator3.so.1`) : `zypper` indique
+    précisément le paquet manquant, et les noms restent valables sur
+    Tumbleweed comme sur Leap.
+
+    AppImage nécessite `libfuse2` ; sans FUSE, lancez-le avec
+    `--appimage-extract-and-run`. Ces binaires sont construits sur
+    Ubuntu 22.04 : glibc ≥ 2.35 requis.
+
+    ## Windows 10/11 x64 (NSIS `.exe` / MSI)
+
+    Prérequis :
+
+    - Microsoft Edge WebView2 (préinstallé sur Windows 11 et Windows 10 récent, sinon installateur *Evergreen*)
+    - Android platform-tools (`adb`) dans le PATH : `winget install Google.PlatformTools`
+    - pilote USB Android (Google USB Driver selon l'appareil) pour le débogage USB
+    - CLI `coder` installé et connecté (`coder login`)
+    - `scrcpy` optionnel pour l'onglet Outils : `winget install Genymobile.scrcpy` ou `scoop install scrcpy`
+
+    Installez `coder-bridge_*_x64-setup.exe` (NSIS) ou `coder-bridge_*_x64_en-US.msi`.
+    Waydroid n'est pas disponible sous Windows ; utilisez un téléphone USB ou un appareil en débogage sans fil.
+
+    Les binaires Windows ne sont pas signés : SmartScreen peut afficher un avertissement
+    (« Informations complémentaires » → « Exécuter quand même »).
+
+    ## Vérification
+
+    Linux : `sha256sum -c SHA256SUMS`.
+    Windows (PowerShell) : `Get-FileHash <fichier> -Algorithm SHA256` et comparer avec `SHA256SUMS`.
+
 jobs:
   linux:
     name: Bundles Linux (deb, rpm, AppImage)
     runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.tag.outputs.name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -69,62 +132,74 @@ jobs:
           releaseDraft: false
           prerelease: ${{ contains(steps.tag.outputs.name, '-') }}
           args: --bundles deb,rpm,appimage
-          releaseBody: |
-            Pont ADB entre un téléphone Android branché en USB et un workspace Coder.
+          releaseBody: ${{ env.RELEASE_BODY }}
 
-            ## Dépendances
+  windows:
+    name: Bundles Windows (NSIS, MSI)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
 
-            - `adb` (Debian/Ubuntu : `android-tools-adb`, Fedora/openSUSE : `android-tools`)
-            - CLI `coder` connecté (`coder login`)
-            - WebKitGTK 4.1 et GTK 3 (fournis par le système, déjà embarqués dans l'AppImage)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
 
-            ## Debian / Ubuntu
-
-            ```bash
-            sudo apt install ./coder-bridge_*_amd64.deb
-            ```
-
-            ## Fedora
-
-            ```bash
-            sudo dnf install ./coder-bridge-*.x86_64.rpm
-            ```
-
-            ## openSUSE (Tumbleweed / Leap)
-
-            ```bash
-            sudo zypper install libwebkit2gtk-4_1-0 libgtk-3-0 libayatana-appindicator3-1 android-tools
-            sudo zypper install ./coder-bridge-*.x86_64.rpm
-            ```
-
-            Le RPM déclare ses dépendances par sonames (`libwebkit2gtk-4.1.so.0`,
-            `libgtk-3.so.0`, `libayatana-appindicator3.so.1`) : `zypper` indique
-            précisément le paquet manquant, et les noms restent valables sur
-            Tumbleweed comme sur Leap.
-
-            ## AppImage (toutes distributions)
-
-            ```bash
-            chmod +x coder-bridge_*_amd64.AppImage
-            ./coder-bridge_*_amd64.AppImage
-            ```
-
-            AppImage nécessite `libfuse2` ; sans FUSE, lancez-le avec
-            `--appimage-extract-and-run`. Ces binaires sont construits sur
-            Ubuntu 22.04 : glibc ≥ 2.35 requis.
-
-            Vérification : `sha256sum -c SHA256SUMS`.
-
-      - name: Sommes de contrôle SHA-256
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Résoudre le tag
+        id: tag
         shell: bash
         run: |
-          cd src-tauri/target/release/bundle
-          find deb rpm appimage -maxdepth 1 -type f \
-            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -print0 \
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            version="${{ inputs.version }}"
+            if [ -z "${version}" ]; then
+              version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+            fi
+            tag="v${version#v}"
+          fi
+          echo "name=${tag}" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: Build et publication de la release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ steps.tag.outputs.name }}
+          releaseName: "coder-bridge ${{ steps.tag.outputs.name }}"
+          releaseDraft: false
+          prerelease: ${{ contains(steps.tag.outputs.name, '-') }}
+          args: --bundles nsis,msi
+          releaseBody: ${{ env.RELEASE_BODY }}
+
+  checksums:
+    name: Sommes de contrôle SHA-256
+    runs-on: ubuntu-22.04
+    needs: [linux, windows]
+    steps:
+      - name: Télécharger les paquets publiés et calculer SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.linux.outputs.tag }}
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/assets"
+          gh release download "$TAG" --dir "${RUNNER_TEMP}/assets" \
+            --pattern '*.deb' --pattern '*.rpm' --pattern '*.AppImage' \
+            --pattern '*.exe' --pattern '*.msi'
+          cd "${RUNNER_TEMP}/assets"
+          find . -maxdepth 1 -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' \) -print0 \
             | sort -z \
             | xargs -0 sha256sum \
             | sed 's|  .*/|  |' > "${RUNNER_TEMP}/SHA256SUMS"
           cat "${RUNNER_TEMP}/SHA256SUMS"
-          gh release upload "${{ steps.tag.outputs.name }}" "${RUNNER_TEMP}/SHA256SUMS" --clobber
+          gh release upload "$TAG" "${RUNNER_TEMP}/SHA256SUMS" --clobber
