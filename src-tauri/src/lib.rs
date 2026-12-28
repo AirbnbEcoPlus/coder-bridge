@@ -6,9 +6,11 @@ mod error;
 mod manager;
 mod monitor;
 mod paths;
+mod process;
 mod settings;
 mod tools;
 mod tray;
+#[cfg(target_os = "linux")]
 mod waydroid;
 
 use std::sync::Arc;

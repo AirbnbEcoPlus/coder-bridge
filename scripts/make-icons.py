@@ -6,6 +6,10 @@ Pure Python (struct + zlib only): no Pillow or other dependency.
 import math
 import struct
 import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ICONS_DIR = ROOT / "src-tauri" / "icons"
 
 # Material 3 light scheme tokens (seed #4C662B, TonalSpot).
 PRIMARY = (76, 102, 43)            # #4c662b
@@ -91,7 +95,7 @@ def render(size, ss=4):
     return rows
 
 
-def write_png(path, size, rows):
+def png_bytes(size, rows):
     raw = b"".join(b"\x00" + row for row in rows)
 
     def chunk(kind, data):
@@ -103,11 +107,65 @@ def write_png(path, size, rows):
         )
 
     header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(raw, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def write_png(path, size, rows):
     with open(path, "wb") as handle:
-        handle.write(b"\x89PNG\r\n\x1a\n")
-        handle.write(chunk(b"IHDR", header))
-        handle.write(chunk(b"IDAT", zlib.compress(raw, 9)))
-        handle.write(chunk(b"IEND", b""))
+        handle.write(png_bytes(size, rows))
+
+
+def bmp_icon_bytes(size, rows):
+    """32-bit BGRA DIB (bottom-up) + 1-bit AND mask, as stored in .ico."""
+    pixels = bytearray()
+    mask = bytearray()
+    mask_stride = ((size + 31) // 32) * 4
+    for row in reversed(rows):
+        for x in range(size):
+            r, g, b, a = row[x * 4 : x * 4 + 4]
+            pixels += bytes((b, g, r, a))
+        bits = bytearray(mask_stride)
+        for x in range(size):
+            if row[x * 4 + 3] < 128:
+                bits[x // 8] |= 0x80 >> (x % 8)
+        mask += bits
+    header = struct.pack(
+        "<IiiHHIIiiII",
+        40,
+        size,
+        size * 2,
+        1,
+        32,
+        0,
+        len(pixels) + len(mask),
+        0,
+        0,
+        0,
+        0,
+    )
+    return header + bytes(pixels) + bytes(mask)
+
+
+def write_ico(path, images):
+    """images: list of (size, encoded image bytes), sorted by size."""
+    header = struct.pack("<HHH", 0, 1, len(images))
+    entries = bytearray()
+    payload = bytearray()
+    offset = 6 + 16 * len(images)
+    for size, data in images:
+        width = 0 if size >= 256 else size
+        entries += struct.pack(
+            "<BBBBHHII", width, width, 0, 0, 1, 32, len(data), offset
+        )
+        payload += data
+        offset += len(data)
+    with open(path, "wb") as handle:
+        handle.write(header + entries + payload)
 
 
 ICONS = {
@@ -117,6 +175,23 @@ ICONS = {
     "icon.png": 512,
 }
 
-for name, size in ICONS.items():
-    write_png(f"src-tauri/icons/{name}", size, render(size))
-    print("wrote", name, size)
+ICO_SIZES = (16, 32, 48, 256)
+
+if __name__ == "__main__":
+    rendered = {}
+    for name, size in ICONS.items():
+        rows = render(size)
+        rendered[size] = rows
+        write_png(ICONS_DIR / name, size, rows)
+        print("wrote", name, size)
+
+    ico_images = []
+    for size in ICO_SIZES:
+        rows = rendered.get(size) or render(size)
+        if size >= 256:
+            data = png_bytes(size, rows)
+        else:
+            data = bmp_icon_bytes(size, rows)
+        ico_images.append((size, data))
+    write_ico(ICONS_DIR / "icon.ico", ico_images)
+    print("wrote", "icon.ico", ",".join(str(size) for size in ICO_SIZES))

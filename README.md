@@ -4,10 +4,12 @@
 
 Coder Bridge est une application de bureau (Tauri v2, Rust + React) qui expose un appareil Android local à un workspace Coder distant à travers un tunnel SSH inverse. L'appareil apparaît dans le workspace comme un appareil ADB standard et reste utilisable avec `adb`, `scrcpy`, `logcat`, Gradle et Android Studio, sans partage de câble ni `adb tcpip`.
 
+Plateformes prises en charge : Linux (X11/Wayland) et Windows 10/11 x64.
+
 Sources prises en charge :
 
 - téléphone Android connecté en USB ;
-- session Waydroid locale, détectée et connectée automatiquement ;
+- session Waydroid locale, détectée et connectée automatiquement (**Linux uniquement**) ;
 - appareil en débogage sans fil (Android 11+), avec appairage `adb pair` et découverte mDNS des services à proximité.
 
 ![Interface de Coder Bridge](docs/ui.png)
@@ -47,13 +49,25 @@ L'onglet **Outils**, disponible lorsque le pont est prêt, utilise l'adb local p
 
 ## Prérequis
 
-- Linux (X11 ou Wayland) avec WebKitGTK 4.1.
-- `adb` local (`android-tools-adb`).
+- `adb` local (Android platform-tools).
 - CLI `coder` installé et connecté (`coder login`).
 - `adb` dans le workspace, avec la même version de protocole que l'adb local.
+
+### Linux
+
+- Linux (X11 ou Wayland) avec WebKitGTK 4.1.
+- `adb` local : paquet `android-tools-adb` (Debian/Ubuntu) ou `android-tools` (Fedora/openSUSE).
 - Pour Waydroid : une session démarrée (`waydroid session start`). L'application résout l'IP du conteneur et exécute `adb connect <IP>:5555`.
-- Pour le panneau Outils : le binaire `scrcpy` sur le poste local (facultatif).
 - Règles udev Android si `adb` renvoie `no permissions`.
+
+### Windows 10/11 x64
+
+- Microsoft Edge WebView2 (préinstallé sur Windows 11 et Windows 10 récent ; sinon installateur *Evergreen*).
+- Android platform-tools (`adb`) dans le PATH : `winget install Google.PlatformTools`, ou téléchargement manuel des platform-tools puis ajout du dossier au PATH.
+- Pilote USB Android (Google USB Driver selon l'appareil) pour le débogage USB.
+- CLI `coder` installé (installateur officiel Coder, ou ajout manuel de son dossier au PATH) puis `coder login`.
+- Pour le panneau Outils : `scrcpy` sur le poste local (facultatif) — `winget install Genymobile.scrcpy` ou `scoop install scrcpy`.
+- Waydroid n'est pas disponible sous Windows : utilisez un téléphone USB ou un appareil en débogage sans fil.
 
 ### Règles udev (Linux)
 
@@ -71,7 +85,7 @@ Ajoutez l'`idVendor` de votre appareil (`lsusb`) si nécessaire, puis débranche
 
 ## Installation
 
-Des paquets sont publiés à chaque release dans trois formats : Debian/Ubuntu (`.deb`), Fedora/openSUSE (`.rpm`) et AppImage.
+Des paquets sont publiés à chaque release : Debian/Ubuntu (`.deb`), Fedora/openSUSE (`.rpm`), AppImage, et pour Windows 10/11 x64 des installateurs NSIS (`.exe`) et MSI.
 
 ```bash
 # Debian / Ubuntu
@@ -89,6 +103,8 @@ chmod +x coder-bridge_*_amd64.AppImage
 ./coder-bridge_*_amd64.AppImage
 ```
 
+Sous Windows, téléchargez `coder-bridge_*_x64-setup.exe` (NSIS) ou `coder-bridge_*_x64_en-US.msi` depuis la release GitHub et lancez l'installateur. Les binaires ne sont pas signés : SmartScreen peut afficher un avertissement, cliquez sur « Informations complémentaires » puis « Exécuter quand même ». Vérifiez l'empreinte avec `Get-FileHash <fichier> -Algorithm SHA256` et `SHA256SUMS`.
+
 ## Utilisation
 
 1. Connectez un appareil : branchez un téléphone USB avec le débogage USB activé et acceptez la demande d'autorisation, démarrez Waydroid (`waydroid session start`), ou ajoutez un appareil réseau depuis la section « Appareils » (IP et port, avec `adb pair` si nécessaire).
@@ -103,11 +119,12 @@ Dans le workspace, `adb devices` doit lister le serial. Si le port 5037 est occu
 
 | Symptôme | Cause probable | Action |
 | --- | --- | --- |
-| `no permissions` | Règles udev manquantes | Appliquer la section udev ci-dessus |
+| `no permissions` (Linux) | Règles udev manquantes | Appliquer la section udev ci-dessus |
+| Téléphone non détecté sous Windows | Platform-tools absent du PATH ou pilote USB manquant | `winget install Google.PlatformTools`, vérifier `adb devices` dans un terminal, installer le pilote USB Android |
 | État `unauthorized` | Autorisation USB non acceptée | Déverrouiller le téléphone, rebrancher, accepter |
-| `adb introuvable` | Paquet absent | `sudo apt install android-tools-adb` |
+| `adb introuvable` | Paquet absent | Linux : `sudo apt install android-tools-adb` ; Windows : `winget install Google.PlatformTools` ou platform-tools dans le PATH |
 | `adb absent du workspace` | Outillage manquant dans le workspace | `sudo apt install android-tools-adb` dans le workspace |
-| Waydroid absent de la liste | Session arrêtée ou adb injoignable | `waydroid status`, `waydroid session start`, puis `adb connect <IP>:5555` |
+| Waydroid absent de la liste | Session arrêtée, adb injoignable ou plateforme non Linux | Waydroid est Linux uniquement : `waydroid status`, `waydroid session start`, puis `adb connect <IP>:5555` |
 | `versions adb incompatibles` | Client plus récent que le serveur | Aligner les versions locale et distante |
 | `remote port forwarding failed` | Redirection refusée ou port occupé | Vérifier `AllowTcpForwarding` dans sshd, relancer |
 | `workspace n'est pas démarré` | Build arrêté | Démarrer le workspace depuis le tableau de bord Coder |
@@ -117,7 +134,9 @@ Dans le workspace, `adb devices` doit lister le serial. Si le port 5037 est occu
 | `adb pair` échoue | Port ou code incorrect ou expiré | Ouvrir « Associer l'appareil avec un code » et utiliser le port d'appairage (différent du port de connexion) avec le code affiché |
 | Appareil réseau introuvable après redémarrage | Port de débogage sans fil modifié | Réactiver le débogage sans fil, utiliser « Actualiser » dans les services mDNS ou ressaisir IP:port |
 | `adb reverse` ne joint pas le service du workspace | Miroir reverse désactivé ou port déjà pris localement | Vérifier le réglage « Miroiter les redirections adb reverse » et la liste des redirections du pont |
-| scrcpy introuvable dans Outils | Binaire absent localement | Installer `scrcpy` sur le poste (paquet `scrcpy`) |
+| scrcpy introuvable dans Outils | Binaire absent localement | Linux : paquet `scrcpy` ; Windows : `winget install Genymobile.scrcpy` ou `scoop install scrcpy` |
+| Avertissement SmartScreen au lancement (Windows) | Binaires non signés | « Informations complémentaires » → « Exécuter quand même » ; vérifier `SHA256SUMS` |
+| Fenêtre ne s'ouvre pas / vide (Windows) | WebView2 absent | Installer Microsoft Edge WebView2 Runtime (Evergreen) |
 
 Les avertissements `version mismatch` du CLI `coder` sont sans effet sur le pont : seul le flux SSH est utilisé.
 
@@ -142,6 +161,7 @@ src-tauri/src/
   monitor.rs           boucle de supervision 2 s (USB perdu, auto-connexion)
   tray.rs              barre système et menu
   settings.rs          préférences persistées (auto-connexion, miroir reverse, appareils réseau)
+  process.rs           processus enfants et arrêt d'arbre multiplateforme (Unix / taskkill Windows)
   tools.rs             outils locaux : logcat, capture, shell, APK, scrcpy
   commands.rs          commandes IPC
 ```

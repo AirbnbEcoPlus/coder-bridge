@@ -13,6 +13,7 @@ use tokio::time::MissedTickBehavior;
 use crate::adb_local;
 use crate::coder_cli::{self, TunnelSpec};
 use crate::error::{BridgeError, ErrorPayload};
+use crate::process::{kill_group, SIGKILL, SIGTERM};
 use crate::settings::Settings;
 use crate::tray::TrayHandles;
 
@@ -596,7 +597,7 @@ impl BridgeManager {
                     .await
                     .is_err()
                 {
-                    kill_group(session.pid, libc::SIGKILL);
+                    kill_group(session.pid, SIGKILL);
                 }
             }
             self.log(
@@ -710,7 +711,7 @@ impl BridgeManager {
                     let _ = cancel.send(());
                 }
                 if session.pid > 0 {
-                    kill_group(session.pid, libc::SIGTERM);
+                    kill_group(session.pid, SIGTERM);
                 }
             }
         }
@@ -1090,14 +1091,14 @@ where
 
 async fn stop_mirror(mirror: &mut PortMirror) {
     if mirror.pid > 0 {
-        kill_group(mirror.pid, libc::SIGTERM);
+        kill_group(mirror.pid, SIGTERM);
     }
     if tokio::time::timeout(Duration::from_millis(800), mirror.child.wait())
         .await
         .is_err()
     {
         if mirror.pid > 0 {
-            kill_group(mirror.pid, libc::SIGKILL);
+            kill_group(mirror.pid, SIGKILL);
         }
         let _ = mirror.child.kill().await;
         let _ = mirror.child.wait().await;
@@ -1108,7 +1109,7 @@ async fn stop_all_mirrors(mirrors: &mut HashMap<u16, PortMirror>) {
     let mut entries: Vec<PortMirror> = mirrors.drain().map(|(_, mirror)| mirror).collect();
     for mirror in &entries {
         if mirror.pid > 0 {
-            kill_group(mirror.pid, libc::SIGTERM);
+            kill_group(mirror.pid, SIGTERM);
         }
     }
     for mirror in &mut entries {
@@ -1117,7 +1118,7 @@ async fn stop_all_mirrors(mirrors: &mut HashMap<u16, PortMirror>) {
             .is_err()
         {
             if mirror.pid > 0 {
-                kill_group(mirror.pid, libc::SIGKILL);
+                kill_group(mirror.pid, SIGKILL);
             }
             let _ = mirror.child.kill().await;
             let _ = mirror.child.wait().await;
@@ -1231,28 +1232,14 @@ where
 }
 
 async fn terminate(child: &mut Child, pid: u32) {
-    kill_group(pid, libc::SIGTERM);
+    kill_group(pid, SIGTERM);
     if tokio::time::timeout(Duration::from_secs(3), child.wait())
         .await
         .is_err()
     {
-        kill_group(pid, libc::SIGKILL);
+        kill_group(pid, SIGKILL);
         let _ = child.kill().await;
         let _ = child.wait().await;
-    }
-}
-
-/// Kill the whole process group of `pid`, not just the CLI wrapper.
-pub fn kill_group(pid: u32, signal: i32) {
-    #[cfg(unix)]
-    if pid > 0 {
-        unsafe {
-            libc::kill(-(pid as i32), signal);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (pid, signal);
     }
 }
 

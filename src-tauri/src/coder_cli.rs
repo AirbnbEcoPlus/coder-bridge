@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use tokio::process::{Child, Command};
 
 use crate::error::BridgeError;
+use crate::process::{configure_command, own_process_group};
 
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const SSH_TIMEOUT: Duration = Duration::from_secs(90);
@@ -79,6 +80,7 @@ async fn run_coder_with_timeout(
         .env("PATH", crate::paths::search_path())
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    configure_command(&mut cmd);
 
     match tokio::time::timeout(timeout, cmd.output()).await {
         Ok(Ok(output)) => Ok(output),
@@ -243,6 +245,7 @@ pub async fn preflight(workspace: &str) -> Result<RemoteProbe, BridgeError> {
         .env("PATH", crate::paths::search_path())
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    configure_command(&mut cmd);
 
     let output = match tokio::time::timeout(SSH_TIMEOUT, cmd.output()).await {
         Ok(Ok(output)) => output,
@@ -320,9 +323,10 @@ pub fn spawn_tunnel(spec: &TunnelSpec) -> Result<Child, BridgeError> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    configure_command(&mut cmd);
 
     // Own process group: killing the group takes down helpers spawned by the CLI.
-    cmd.process_group(0);
+    own_process_group(&mut cmd);
 
     cmd.spawn().map_err(map_spawn)
 }
@@ -361,9 +365,10 @@ fn spawn_mirror(workspace: &str, port: u16, direction: &str) -> Result<Child, Br
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    configure_command(&mut cmd);
 
     // Own process group, like the main tunnel, so teardown kills helpers.
-    cmd.process_group(0);
+    own_process_group(&mut cmd);
 
     cmd.spawn().map_err(map_spawn)
 }
