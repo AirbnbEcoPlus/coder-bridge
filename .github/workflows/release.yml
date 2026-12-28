@@ -188,6 +188,7 @@ jobs:
       - name: Télécharger les paquets publiés et calculer SHA256SUMS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.linux.outputs.tag }}
         shell: bash
         run: |
