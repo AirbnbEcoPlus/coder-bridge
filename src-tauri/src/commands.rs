@@ -85,6 +85,15 @@ pub async fn set_mirror_reverse(
 }
 
 #[tauri::command]
+pub async fn set_notifications(
+    state: State<'_, Arc<BridgeManager>>,
+    enabled: bool,
+) -> Result<(), String> {
+    let manager = state.inner().clone();
+    manager.set_notifications(enabled).await.map_err(describe)
+}
+
+#[tauri::command]
 pub async fn pair_network_device(address: String, code: String) -> Result<(), String> {
     adb_local::pair_device(&address, &code)
         .await

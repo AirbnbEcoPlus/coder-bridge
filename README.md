@@ -22,6 +22,7 @@ Sources prises en charge :
 - Miroir optionnel des redirections `adb reverse` vers le service équivalent du workspace.
 - État de connexion vérifié en continu : l'application passe à *Connecté* uniquement lorsque le serial attendu est effectivement listé par adb dans le workspace.
 - Fonctionnement en barre système : la fermeture de la fenêtre conserve le tunnel actif.
+- Notifications système sur la perte du pont et son rétablissement, même fenêtre fermée dans la barre système ; un clic ramène la fenêtre principale. Réglage « Notifications système » activé par défaut.
 - Panneau **Outils** : logcat en direct avec filtres, capture d'écran, commandes `adb shell`, installation d'APK et lancement de `scrcpy`.
 
 ## Fonctionnement
@@ -134,6 +135,7 @@ Dans le workspace, `adb devices` doit lister le serial. Si le port 5037 est occu
 | `adb pair` échoue | Port ou code incorrect ou expiré | Ouvrir « Associer l'appareil avec un code » et utiliser le port d'appairage (différent du port de connexion) avec le code affiché |
 | Appareil réseau introuvable après redémarrage | Port de débogage sans fil modifié | Réactiver le débogage sans fil, utiliser « Actualiser » dans les services mDNS ou ressaisir IP:port |
 | `adb reverse` ne joint pas le service du workspace | Miroir reverse désactivé ou port déjà pris localement | Vérifier le réglage « Miroiter les redirections adb reverse » et la liste des redirections du pont |
+| Aucune notification système en cas de perte du pont | Réglage désactivé ou aucun démon de notification | Vérifier le réglage « Notifications système » et le démon de notifications de la session (Linux) |
 | scrcpy introuvable dans Outils | Binaire absent localement | Linux : paquet `scrcpy` ; Windows : `winget install Genymobile.scrcpy` ou `scoop install scrcpy` |
 | Avertissement SmartScreen au lancement (Windows) | Binaires non signés | « Informations complémentaires » → « Exécuter quand même » ; vérifier `SHA256SUMS` |
 | Fenêtre ne s'ouvre pas / vide (Windows) | WebView2 absent | Installer Microsoft Edge WebView2 Runtime (Evergreen) |

@@ -23,6 +23,8 @@ export const api = {
     invoke<void>("set_auto_connect", { enabled }),
   setMirrorReverse: (enabled: boolean) =>
     invoke<void>("set_mirror_reverse", { enabled }),
+  setNotifications: (enabled: boolean) =>
+    invoke<void>("set_notifications", { enabled }),
   showWindow: () => invoke<void>("show_window"),
 
   // Network devices (wireless debugging)

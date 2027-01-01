@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager};
 pub struct Settings {
     pub auto_connect: bool,
     pub mirror_reverse: bool,
+    pub notifications: bool,
     pub last_serial: Option<String>,
     pub last_workspace: Option<String>,
     /// Serial (`host:port`) of network devices explicitly added by the user.
@@ -20,6 +21,7 @@ impl Default for Settings {
         Self {
             auto_connect: false,
             mirror_reverse: true,
+            notifications: true,
             last_serial: None,
             last_workspace: None,
             network_devices: Vec::new(),
@@ -68,6 +70,7 @@ mod tests {
     fn defaults_enable_reverse_mirroring() {
         let settings = Settings::default();
         assert!(settings.mirror_reverse);
+        assert!(settings.notifications);
         assert!(settings.network_devices.is_empty());
     }
 
@@ -77,6 +80,7 @@ mod tests {
             serde_json::from_str(r#"{"autoConnect":true,"lastSerial":"abc"}"#).unwrap();
         assert!(parsed.auto_connect);
         assert!(parsed.mirror_reverse);
+        assert!(parsed.notifications);
         assert_eq!(parsed.last_serial.as_deref(), Some("abc"));
         assert!(parsed.network_devices.is_empty());
     }

@@ -552,6 +552,17 @@ export default function App() {
     }
   }
 
+  async function toggleNotifications(next: boolean) {
+    setStatus((previous) =>
+      previous ? { ...previous, notifications: next } : previous,
+    );
+    try {
+      await api.setNotifications(next);
+    } catch (err) {
+      setActionError(String(err));
+    }
+  }
+
   const discoverMdns = useCallback(async () => {
     setMdnsLoading(true);
     setMdnsError(null);
@@ -1265,6 +1276,21 @@ export default function App() {
         </span>
         <span className="switch-label">
           Miroiter les redirections adb reverse vers le workspace
+        </span>
+      </label>
+
+      <label className="switch">
+        <input
+          type="checkbox"
+          checked={status?.notifications ?? true}
+          disabled={!status}
+          onChange={(event) => void toggleNotifications(event.target.checked)}
+        />
+        <span className="switch-track" aria-hidden="true">
+          <span className="switch-thumb" />
+        </span>
+        <span className="switch-label">
+          Notifications système (perte et rétablissement du pont)
         </span>
       </label>
 
