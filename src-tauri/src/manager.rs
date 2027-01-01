@@ -13,6 +13,7 @@ use tokio::time::MissedTickBehavior;
 use crate::adb_local;
 use crate::coder_cli::{self, TunnelSpec};
 use crate::error::{BridgeError, ErrorPayload};
+use crate::notifications::{self, Notifier};
 use crate::process::{kill_group, SIGKILL, SIGTERM};
 use crate::settings::Settings;
 use crate::tray::TrayHandles;
@@ -101,6 +102,7 @@ pub struct BridgeStatus {
     pub remote_port: Option<u16>,
     pub auto_connect: bool,
     pub mirror_reverse: bool,
+    pub notifications: bool,
     pub last_serial: Option<String>,
     pub last_workspace: Option<String>,
     pub error: Option<ErrorPayload>,
@@ -120,6 +122,7 @@ impl BridgeStatus {
             remote_port: None,
             auto_connect: settings.auto_connect,
             mirror_reverse: settings.mirror_reverse,
+            notifications: settings.notifications,
             last_serial: settings.last_serial.clone(),
             last_workspace: settings.last_workspace.clone(),
             error: None,
@@ -178,6 +181,7 @@ pub struct BridgeManager {
     quitting: AtomicBool,
     tray: std::sync::Mutex<Option<TrayHandles>>,
     auto_attempt: std::sync::Mutex<Option<(String, String, Instant)>>,
+    notifier: tokio::sync::Mutex<Notifier>,
     log_tx: mpsc::UnboundedSender<LogLine>,
 }
 
@@ -198,7 +202,31 @@ impl BridgeManager {
             quitting: AtomicBool::new(false),
             tray: std::sync::Mutex::new(None),
             auto_attempt: std::sync::Mutex::new(None),
+            notifier: tokio::sync::Mutex::new(Notifier::new()),
             log_tx,
+        }
+    }
+
+    /// Emit a native notification for a meaningful phase transition, if the
+    /// setting is enabled. Never fires twice for the same state (anti-spam).
+    async fn notify_transition(
+        &self,
+        previous: Phase,
+        next: Phase,
+        workspace: Option<&str>,
+        message: &str,
+    ) {
+        let enabled = self.settings.lock().await.notifications;
+        let event = {
+            let mut notifier = self.notifier.lock().await;
+            if !enabled {
+                notifier.reset();
+                return;
+            }
+            notifier.on_transition(previous, next, workspace, message)
+        };
+        if let Some(event) = event {
+            notifications::show(&self.app, event);
         }
     }
 
@@ -245,10 +273,11 @@ impl BridgeManager {
     where
         F: FnOnce(&mut BridgeStatus),
     {
-        let snapshot = {
+        let (previous, snapshot) = {
             let mut status = self.status.write().await;
+            let previous = status.phase;
             apply(&mut status);
-            status.clone()
+            (previous, status.clone())
         };
         let _ = self.app.emit(EVENT_STATE, &snapshot);
         if let Ok(guard) = self.tray.lock() {
@@ -256,6 +285,16 @@ impl BridgeManager {
                 handles.update(&snapshot);
             }
         }
+        self.notify_transition(
+            previous,
+            snapshot.phase,
+            snapshot
+                .workspace
+                .as_deref()
+                .or(snapshot.last_workspace.as_deref()),
+            &snapshot.message,
+        )
+        .await;
     }
 
     pub async fn set_phase(&self, phase: Phase, message: impl Into<String>) {
@@ -318,6 +357,19 @@ impl BridgeManager {
         drop(settings);
 
         self.mutate(|status| status.mirror_reverse = enabled).await;
+        Ok(())
+    }
+
+    pub async fn set_notifications(&self, enabled: bool) -> Result<(), BridgeError> {
+        let mut settings = self.settings.lock().await;
+        settings.notifications = enabled;
+        settings.save(&self.app);
+        drop(settings);
+
+        if !enabled {
+            self.notifier.lock().await.reset();
+        }
+        self.mutate(|status| status.notifications = enabled).await;
         Ok(())
     }
 

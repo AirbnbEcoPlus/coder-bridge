@@ -5,6 +5,7 @@ mod environment;
 mod error;
 mod manager;
 mod monitor;
+mod notifications;
 mod paths;
 mod process;
 mod settings;
@@ -21,11 +22,13 @@ use tools::ToolManager;
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         // A second launch must not open a second tunnel: focus the existing window.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_main(app);
         }))
         .setup(|app| {
+            notifications::register_click_handler(app.handle());
             let manager = Arc::new(BridgeManager::new(app.handle().clone()));
             app.manage(manager.clone());
             let tools = Arc::new(ToolManager::new(app.handle().clone()));
@@ -64,6 +67,7 @@ pub fn run() {
             commands::disconnect_bridge,
             commands::set_auto_connect,
             commands::set_mirror_reverse,
+            commands::set_notifications,
             commands::pair_network_device,
             commands::connect_network_device,
             commands::forget_network_device,

@@ -29,6 +29,7 @@ export interface BridgeStatus {
   remotePort: number | null;
   autoConnect: boolean;
   mirrorReverse: boolean;
+  notifications: boolean;
   lastSerial: string | null;
   lastWorkspace: string | null;
   error: ErrorPayload | null;
